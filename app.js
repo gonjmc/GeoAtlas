@@ -13,7 +13,9 @@
   const SOUND_KEY = 'geoatlas_sound_v1';
   const MAX_TRIES = 3;
   const DAY_MS = 24 * 60 * 60 * 1000;
-  const SRS_SESSION_SIZE = 15;
+  const SRS_MAX_DUE = 40;
+  const SRS_NEW_WHEN_EMPTY = 15;
+  const SRS_AHEAD_SIZE = 15;
 
   const COUNTRIES = window.COUNTRIES;
   const MAP_DATA = window.WORLD_MAP;
@@ -125,6 +127,7 @@
     quizDir: 'country-to-capital', // 'country-to-capital' | 'capital-to-country'
 
     queue: [],                 // Array de países de la ronda actual
+    initialQueueSize: 0,       // Países únicos al iniciar la ronda (sin contar re-encolados SRS)
     index: 0,                  // Índice actual en queue
     tries: 0,                  // Intentos fallidos en el país actual
     hintLevel: 0,              // 0, 1, 2
@@ -136,6 +139,7 @@
     streak: 0,
     bestStreakRound: 0,
     missedCodes: [],           // Países fallados o >1 intento en esta ronda
+    seenCodes: new Set(),      // Códigos ya evaluados una primera vez en esta ronda
     requeuedCodes: [],         // En modo SRS, países re-encolados una vez en la sesión
     countryResults: {},        // code -> 'first' | 'second' | 'miss'
 
@@ -200,6 +204,7 @@
     zoomReset: document.getElementById('zoom-reset'),
 
     // Quiz
+    quizToast: document.getElementById('quiz-toast'),
     dirBtns: document.querySelectorAll('.dir-btn'),
     quizProgress: document.getElementById('quiz-progress'),
     quizProgressFill: document.getElementById('quiz-progress-fill'),
@@ -318,23 +323,50 @@
   }
 
   // grade: 3 = acierto a la 1.ª, 2 = acierto en 2.º-3.er intento, 0 = fallo/rendirse
-  function updateSrsCard(mode, code, grade) {
+  function updateSrsCard(mode, code, grade, options = {}) {
+    const { isRequeue = false } = options;
     const srs = loadSrs();
     if (!srs[mode]) srs[mode] = {};
     const now = Date.now();
-    const card = srs[mode][code] || { reps: 0, intervalDays: 0, ease: 2.5, dueAt: 0, lapses: 0 };
+    const card = srs[mode][code] || { reps: 0, intervalDays: 0, ease: 2.5, dueAt: 0, lapses: 0, lastReviewedAt: 0 };
+
+    if (isRequeue) {
+      // Paso de re-aprendizaje intra-sesión: graduar a 1 día sin inflar racha ni ease,
+      // y sin doble penalización si vuelve a fallar en el mismo turno de refuerzo.
+      if (grade >= 2) {
+        card.reps = 1;
+        card.intervalDays = 1;
+        card.dueAt = now + DAY_MS;
+      } else {
+        card.reps = 0;
+        card.intervalDays = 0;
+        card.dueAt = now;
+      }
+      card.lastReviewedAt = now;
+      srs[mode][code] = card;
+      saveSrs(srs);
+      return;
+    }
+
+    const isEarlyReview = Boolean(card.dueAt && now < card.dueAt && (card.intervalDays || 0) >= 1);
+    const elapsedDays = card.lastReviewedAt ? (now - card.lastReviewedAt) / DAY_MS : Infinity;
 
     if (grade === 3) {
-      card.reps = (card.reps || 0) + 1;
-      if (card.reps === 1) {
-        card.intervalDays = 1;
-      } else if (card.reps === 2) {
-        card.intervalDays = 3;
+      if (isEarlyReview && elapsedDays < (card.intervalDays || 1) * 0.5) {
+        // Repaso adelantado muy pronto: conservar estabilidad sin inflar el intervalo
+        card.dueAt = Math.max(card.dueAt, now + (card.intervalDays || 1) * DAY_MS);
       } else {
-        card.intervalDays = Math.min(180, Math.round((card.intervalDays || 3) * (card.ease || 2.5)));
+        card.reps = (card.reps || 0) + 1;
+        if (card.reps === 1) {
+          card.intervalDays = 1;
+        } else if (card.reps === 2) {
+          card.intervalDays = 3;
+        } else {
+          card.intervalDays = Math.min(180, Math.round((card.intervalDays || 3) * (card.ease || 2.5)));
+        }
+        card.ease = Math.min(2.8, +((card.ease || 2.5) + 0.08).toFixed(2));
+        card.dueAt = now + card.intervalDays * DAY_MS;
       }
-      card.ease = Math.min(2.8, +((card.ease || 2.5) + 0.08).toFixed(2));
-      card.dueAt = now + card.intervalDays * DAY_MS;
     } else if (grade === 2) {
       card.reps = Math.max(1, card.reps || 1);
       card.intervalDays = 1;
@@ -348,11 +380,20 @@
       card.dueAt = now;
     }
 
+    card.lastReviewedAt = now;
     srs[mode][code] = card;
     saveSrs(srs);
   }
 
-  function buildSrsQueue(pool, mode, limit = SRS_SESSION_SIZE) {
+  function getSrsNewQuota(dueCount) {
+    if (dueCount === 0) return SRS_NEW_WHEN_EMPTY;
+    if (dueCount <= 10) return 10;
+    if (dueCount <= 20) return 6;
+    if (dueCount <= 30) return 3;
+    return 0;
+  }
+
+  function buildSrsQueue(pool, mode) {
     const srs = loadSrs();
     const modeMap = srs[mode] || {};
     const now = Date.now();
@@ -366,28 +407,78 @@
       if (!card) {
         unseen.push(c);
       } else if (card.dueAt <= now) {
-        due.push({ country: c, overdue: now - card.dueAt, lapses: card.lapses || 0 });
+        due.push({
+          country: c,
+          intervalDays: card.intervalDays || 0,
+          overdue: now - card.dueAt,
+          lapses: card.lapses || 0
+        });
       } else {
         upcoming.push({ country: c, dueAt: card.dueAt });
       }
     });
 
-    // Primero los más atrasados / más fallados
-    due.sort((a, b) => (b.lapses - a.lapses) || (b.overdue - a.overdue));
-    const selected = due.map(d => d.country).slice(0, limit);
+    // Priorizar tarjetas más frágiles: primero re-aprendizaje (intervalo 0), luego mayor atraso relativo + fallos e intervalos cortos
+    due.sort((a, b) => {
+      const aZero = a.intervalDays === 0 ? 1 : 0;
+      const bZero = b.intervalDays === 0 ? 1 : 0;
+      if (aZero !== bZero) return bZero - aZero;
 
-    // Completar con países nuevos si faltan hasta el límite de la sesión
-    if (selected.length < limit && unseen.length > 0) {
-      selected.push(...shuffle(unseen).slice(0, limit - selected.length));
-    }
+      const aUrgency = (a.overdue / (Math.max(1, a.intervalDays) * DAY_MS)) + a.lapses * 0.25;
+      const bUrgency = (b.overdue / (Math.max(1, b.intervalDays) * DAY_MS)) + b.lapses * 0.25;
+      if (Math.abs(bUrgency - aUrgency) > 0.01) return bUrgency - aUrgency;
 
-    // Si todo está al día y no quedan nuevos, adelantar los próximos en vencer
-    if (selected.length < limit && upcoming.length > 0) {
+      if (a.intervalDays !== b.intervalDays) return a.intervalDays - b.intervalDays;
+      return b.overdue - a.overdue;
+    });
+
+    const totalDueAvailable = due.length;
+    const dueSelected = due.slice(0, SRS_MAX_DUE).map(d => d.country);
+    const newQuota = getSrsNewQuota(totalDueAvailable);
+    const newSelected = newQuota > 0 && unseen.length > 0
+      ? shuffle(unseen).slice(0, newQuota)
+      : [];
+
+    let queue = [...dueSelected, ...newSelected];
+    let aheadCount = 0;
+
+    // Si todo está 100% al día y no quedan nuevos en el filtro, adelantar un lote breve de próximos
+    if (queue.length === 0 && upcoming.length > 0) {
       upcoming.sort((a, b) => a.dueAt - b.dueAt);
-      selected.push(...upcoming.map(u => u.country).slice(0, limit - selected.length));
+      queue = upcoming.slice(0, SRS_AHEAD_SIZE).map(u => u.country);
+      aheadCount = queue.length;
     }
 
-    return selected;
+    return {
+      queue,
+      meta: {
+        dueCount: dueSelected.length,
+        totalDueAvailable,
+        newCount: newSelected.length,
+        aheadCount
+      }
+    };
+  }
+
+  function formatSrsSessionToast(meta) {
+    if (!meta) return '';
+    if (meta.aheadCount > 0) {
+      return `¡Al día! Repasando ${meta.aheadCount} próximos`;
+    }
+    if (meta.dueCount > 0 && meta.newCount > 0) {
+      const dueTxt = `${meta.dueCount} ${meta.dueCount === 1 ? 'pendiente' : 'pendientes'}`;
+      const newTxt = `${meta.newCount} ${meta.newCount === 1 ? 'nuevo' : 'nuevos'}`;
+      return `Repaso SRS · ${dueTxt} + ${newTxt}`;
+    }
+    if (meta.dueCount > 0) {
+      const extra = meta.totalDueAvailable > meta.dueCount ? ` (de ${meta.totalDueAvailable})` : '';
+      const dueTxt = `${meta.dueCount} ${meta.dueCount === 1 ? 'pendiente' : 'pendientes'}${extra}`;
+      return `Repaso SRS · ${dueTxt}`;
+    }
+    if (meta.newCount > 0) {
+      return `Repaso SRS · ${meta.newCount} ${meta.newCount === 1 ? 'nuevo' : 'nuevos'} para empezar`;
+    }
+    return 'Repaso SRS';
   }
 
   function getSrsBreakdown(pool, mode) {
@@ -920,10 +1011,13 @@
     clearPingEffects();
 
     let pool;
+    let srsMeta = null;
     if (customCodes && customCodes.length > 0) {
       pool = shuffle(customCodes.map(code => COUNTRY_BY_CODE[code]).filter(Boolean));
     } else if (state.roundSize === 'srs') {
-      pool = buildSrsQueue(getPoolForCurrentFilter(), state.mode, SRS_SESSION_SIZE);
+      const srsResult = buildSrsQueue(getPoolForCurrentFilter(), state.mode);
+      pool = srsResult.queue;
+      srsMeta = srsResult.meta;
     } else {
       pool = shuffle(getPoolForCurrentFilter());
       if (state.roundSize !== 'all') {
@@ -935,6 +1029,7 @@
     }
 
     state.queue = pool;
+    state.initialQueueSize = pool.length;
     state.index = 0;
     state.tries = 0;
     state.hintLevel = 0;
@@ -945,6 +1040,7 @@
     state.streak = 0;
     state.bestStreakRound = 0;
     state.missedCodes = [];
+    state.seenCodes = new Set();
     state.requeuedCodes = [];
     state.countryResults = {};
     state.startTime = Date.now();
@@ -960,6 +1056,10 @@
       el.mapView.classList.remove('hidden');
       fitContinentView(customCodes ? 'Todos' : state.continent);
       renderCurrentMapPrompt();
+    }
+
+    if (srsMeta) {
+      showToast(formatSrsSessionToast(srsMeta), 'info', 3400);
     }
 
     updateHud();
@@ -1141,14 +1241,17 @@
     const skipLabel = el.btnSkip.querySelector('span');
     if (skipLabel) skipLabel.textContent = 'Ver país';
 
+    const isRequeue = state.seenCodes.has(country.code);
+    const kickerPrefix = isRequeue ? 'REFUERZO SRS · ' : '';
+
     if (state.mode === 'flag-map') {
       el.promptFlagBox.classList.remove('hidden');
       setFlagVisual(el.promptFlagImg, el.promptFlagEmoji, country.code);
-      el.promptKicker.textContent = 'BANDERA · ENCUENTRA EL PAÍS';
+      el.promptKicker.textContent = `${kickerPrefix}BANDERA · ENCUENTRA EL PAÍS`;
       el.promptTitle.textContent = '¿Dónde está este país?';
     } else if (state.mode === 'capital-map') {
       el.promptFlagBox.classList.add('hidden');
-      el.promptKicker.textContent = 'CAPITAL · ENCUENTRA EL PAÍS';
+      el.promptKicker.textContent = `${kickerPrefix}CAPITAL · ENCUENTRA EL PAÍS`;
       el.promptTitle.textContent = country.capital;
     }
 
@@ -1187,15 +1290,18 @@
     // Comprobar acierto
     if (clickedCode === target.code) {
       const isFirstTry = state.tries === 0;
+      const isRequeue = state.seenCodes.has(target.code);
       const resultType = isFirstTry ? 'first' : 'second';
       spawnInkBlot(clickEvent, 'atlas', getAtlasColorClass(target.code));
       setCountryVisualState(target.code, isFirstTry ? 'state-first' : 'state-second');
 
-      const msg = isFirstTry
-        ? `✓ ¡Correcto! ${target.name} — ${target.capital}`
-        : `✓ ${target.name} (${target.capital})`;
-      playSound(isFirstTry ? 'correct' : 'soft');
-      showToast(msg, isFirstTry ? 'success' : 'warn');
+      const msg = isRequeue
+        ? `✓ Reforzado: ${target.name} — ${target.capital} · Volverá mañana`
+        : isFirstTry
+          ? `✓ ¡Correcto! ${target.name} — ${target.capital}`
+          : `✓ ${target.name} (${target.capital})`;
+      playSound(!isRequeue && isFirstTry ? 'correct' : 'soft');
+      showToast(msg, isRequeue ? 'info' : isFirstTry ? 'success' : 'warn');
 
       completeCurrentMapCountry(isFirstTry, resultType);
       return;
@@ -1243,29 +1349,44 @@
 
   function completeCurrentMapCountry(firstTry, resultType) {
     const target = getCurrentCountry();
-    state.totalCompleted++;
-    state.countryResults[target.code] = resultType;
+    const isRequeue = state.seenCodes.has(target.code);
 
-    if (firstTry) {
-      state.firstTryHits++;
-      state.streak++;
-      if (state.streak > state.bestStreakRound) state.bestStreakRound = state.streak;
-    } else {
-      state.streak = 0;
-      if (!state.missedCodes.includes(target.code)) {
-        state.missedCodes.push(target.code);
+    if (!isRequeue) {
+      state.seenCodes.add(target.code);
+      state.countryResults[target.code] = resultType;
+
+      if (firstTry) {
+        state.firstTryHits++;
+        state.streak++;
+        if (state.streak > state.bestStreakRound) state.bestStreakRound = state.streak;
+      } else {
+        state.streak = 0;
+        if (!state.missedCodes.includes(target.code)) {
+          state.missedCodes.push(target.code);
+        }
       }
+
+      recordCountryOutcome(target.code, firstTry);
+    } else if (!firstTry) {
+      state.streak = 0;
     }
 
-    recordCountryOutcome(target.code, firstTry);
     const srsGrade = resultType === 'first' ? 3 : resultType === 'second' ? 2 : 0;
-    updateSrsCard(state.mode, target.code, srsGrade);
+    updateSrsCard(state.mode, target.code, srsGrade, { isRequeue });
 
-    // En modo Repaso SRS, re-encolar brevemente los fallados dentro de la misma sesión para reforzar
-    if (state.roundSize === 'srs' && resultType === 'miss' && !state.requeuedCodes.includes(target.code)) {
+    // En modo Repaso SRS, re-encolar brevemente los fallados una vez dentro de la misma sesión para reforzar
+    const shouldRequeue = state.roundSize === 'srs'
+      && !isRequeue
+      && resultType === 'miss'
+      && !state.requeuedCodes.includes(target.code);
+
+    if (shouldRequeue) {
       state.requeuedCodes.push(target.code);
       const insertAt = Math.min(state.queue.length, state.index + 4);
       state.queue.splice(insertAt, 0, target);
+      showToast(`↻ ${target.name} volverá en unos turnos para reforzar`, 'info', 2200);
+    } else {
+      state.totalCompleted++;
     }
 
     state.index++;
@@ -1329,14 +1450,17 @@
     el.quizOptions.innerHTML = '';
     el.quizContinentBadge.textContent = target.continent;
 
+    const isRequeue = state.seenCodes.has(target.code);
+    const kickerPrefix = isRequeue ? 'REFUERZO SRS · ' : '';
+
     if (state.quizDir === 'country-to-capital') {
       el.quizFlagWrap.classList.remove('hidden');
       setFlagVisual(el.quizFlagImg, el.quizFlagEmoji, target.code);
-      el.quizKicker.textContent = '¿CUÁL ES LA CAPITAL DE...';
+      el.quizKicker.textContent = `${kickerPrefix}¿CUÁL ES LA CAPITAL DE...`;
       el.quizQuestion.textContent = target.name;
     } else {
       el.quizFlagWrap.classList.add('hidden');
-      el.quizKicker.textContent = '¿DE QUÉ PAÍS ES ESTA CAPITAL?';
+      el.quizKicker.textContent = `${kickerPrefix}¿DE QUÉ PAÍS ES ESTA CAPITAL?`;
       el.quizQuestion.textContent = target.capital;
     }
 
@@ -1367,9 +1491,9 @@
     if (!target) return;
 
     state.quizAnswered = true;
-    state.totalCompleted++;
-
+    const isRequeue = state.seenCodes.has(target.code);
     const isCorrect = chosenCode === target.code;
+
     const allBtns = el.quizOptions.querySelectorAll('.quiz-option');
     allBtns.forEach(b => {
       b.disabled = true;
@@ -1378,22 +1502,51 @@
       }
     });
 
+    if (!isRequeue) {
+      state.seenCodes.add(target.code);
+      if (isCorrect) {
+        state.firstTryHits++;
+        state.streak++;
+        if (state.streak > state.bestStreakRound) state.bestStreakRound = state.streak;
+      } else {
+        state.streak = 0;
+        if (!state.missedCodes.includes(target.code)) {
+          state.missedCodes.push(target.code);
+        }
+      }
+      recordCountryOutcome(target.code, isCorrect);
+    } else if (!isCorrect) {
+      state.streak = 0;
+    }
+
+    updateSrsCard(state.mode, target.code, isCorrect ? 3 : 0, { isRequeue });
+
+    // En modo Repaso SRS, re-encolar brevemente los fallados una vez dentro de la misma sesión para reforzar
+    const shouldRequeue = state.roundSize === 'srs'
+      && !isRequeue
+      && !isCorrect
+      && !state.requeuedCodes.includes(target.code);
+
+    if (shouldRequeue) {
+      state.requeuedCodes.push(target.code);
+      const insertAt = Math.min(state.queue.length, state.index + 4);
+      state.queue.splice(insertAt, 0, target);
+    } else {
+      state.totalCompleted++;
+    }
+
     if (isCorrect) {
-      state.firstTryHits++;
-      state.streak++;
-      if (state.streak > state.bestStreakRound) state.bestStreakRound = state.streak;
-      playSound('correct');
-      el.quizFeedbackText.textContent = `✓ ¡Correcto! La capital de ${target.name} es ${target.capital}.`;
+      playSound(isRequeue ? 'soft' : 'correct');
+      el.quizFeedbackText.textContent = isRequeue
+        ? `✓ Reforzado: la capital de ${target.name} es ${target.capital}. Volverá mañana.`
+        : `✓ ¡Correcto! La capital de ${target.name} es ${target.capital}.`;
     } else {
       clickedBtn.classList.add('wrong');
-      state.streak = 0;
-      if (!state.missedCodes.includes(target.code)) {
-        state.missedCodes.push(target.code);
-      }
       playSound('wrong');
+      const requeueNote = shouldRequeue ? ' · Volverá en unos turnos para reforzar.' : '';
       el.quizFeedbackText.textContent = `✕ Incorrecto. La respuesta correcta es ${
         state.quizDir === 'country-to-capital' ? target.capital : target.name
-      } (${target.name} — ${target.capital}).`;
+      } (${target.name} — ${target.capital}).${requeueNote}`;
     }
 
     // Mostrar bandera si estábamos en capital -> país
@@ -1402,15 +1555,6 @@
       setFlagVisual(el.quizFlagImg, el.quizFlagEmoji, target.code);
     }
 
-    recordCountryOutcome(target.code, isCorrect);
-    updateSrsCard(state.mode, target.code, isCorrect ? 3 : 0);
-
-    // En modo Repaso SRS, re-encolar brevemente los fallados dentro de la misma sesión para reforzar
-    if (state.roundSize === 'srs' && !isCorrect && !state.requeuedCodes.includes(target.code)) {
-      state.requeuedCodes.push(target.code);
-      const insertAt = Math.min(state.queue.length, state.index + 4);
-      state.queue.splice(insertAt, 0, target);
-    }
     el.quizFeedback.classList.toggle('is-correct', isCorrect);
     el.quizFeedback.classList.toggle('is-wrong', !isCorrect);
     el.quizFeedback.classList.remove('hidden');
@@ -1431,9 +1575,10 @@
 
   // ==================== HUD, TOASTS Y RESUMEN ====================
   function updateHud() {
-    const total = state.queue.length;
+    const total = state.initialQueueSize || state.queue.length;
     const done = state.totalCompleted;
-    const acc = done === 0 ? 100 : Math.round((state.firstTryHits / done) * 100);
+    const evaluated = state.seenCodes.size;
+    const acc = evaluated === 0 ? 100 : Math.round((state.firstTryHits / evaluated) * 100);
     const pct = total === 0 ? 0 : Math.min(100, Math.round((done / total) * 100));
 
     el.hudProgress.textContent = `${done} / ${total}`;
@@ -1456,21 +1601,29 @@
 
   function showToast(msg, type = 'info', duration = 2200) {
     clearTimeout(state.toastTimer);
-    el.mapToast.textContent = msg;
-    el.mapToast.className = 'map-toast hidden';
-    void el.mapToast.offsetWidth;
-    el.mapToast.className = `map-toast toast-${type}`;
+    const isQuiz = state.mode === 'capital-quiz' && el.quizToast;
+    const activeToast = isQuiz ? el.quizToast : el.mapToast;
+    const inactiveToast = isQuiz ? el.mapToast : el.quizToast;
+    if (inactiveToast) inactiveToast.classList.add('hidden');
+    if (!activeToast) return;
+
+    const baseClass = isQuiz ? 'map-toast quiz-toast' : 'map-toast';
+    activeToast.textContent = msg;
+    activeToast.className = `${baseClass} hidden`;
+    void activeToast.offsetWidth;
+    activeToast.className = `${baseClass} toast-${type}`;
     state.toastTimer = setTimeout(hideToast, duration);
   }
 
   function hideToast() {
     clearTimeout(state.toastTimer);
-    el.mapToast.classList.add('hidden');
+    if (el.mapToast) el.mapToast.classList.add('hidden');
+    if (el.quizToast) el.quizToast.classList.add('hidden');
   }
 
   function finishRound() {
     clearInterval(state.timerId);
-    const total = state.queue.length;
+    const total = state.initialQueueSize || state.queue.length;
     const elapsedSec = Math.floor((Date.now() - state.startTime) / 1000);
     const accuracy = total === 0 ? 0 : Math.round((state.firstTryHits / total) * 100);
 
@@ -1517,10 +1670,12 @@
     el.stTotalCorrect.textContent = stats.totalFirstHits || 0;
     el.stMastered.textContent = `${(stats.mastered || []).length} / ${COUNTRIES.length}`;
 
-    // Desglose de Repetición Espaciada (SRS) para el modo actual
+    // Desglose de Repetición Espaciada (SRS) para el modo y continente actuales
     if (el.stSrsMode) {
-      const srsInfo = getSrsBreakdown(COUNTRIES, state.mode);
-      el.stSrsMode.textContent = MODE_LABELS[state.mode] || state.mode;
+      const srsPool = getPoolForCurrentFilter();
+      const srsInfo = getSrsBreakdown(srsPool, state.mode);
+      const scopeLabel = state.continent === 'Todos' ? 'Mundo' : state.continent;
+      el.stSrsMode.textContent = `${MODE_LABELS[state.mode] || state.mode} · ${scopeLabel}`;
       el.stSrsDue.textContent = String(srsInfo.due);
       el.stSrsLearning.textContent = String(srsInfo.learning);
       el.stSrsMastered.textContent = String(srsInfo.mastered);
@@ -1529,6 +1684,11 @@
       el.srsSegMastered.style.width = `${(srsInfo.mastered / tot) * 100}%`;
       el.srsSegLearning.style.width = `${(srsInfo.learning / tot) * 100}%`;
       el.srsSegDue.style.width = `${(srsInfo.due / tot) * 100}%`;
+      if (el.btnStartSrs) {
+        el.btnStartSrs.textContent = srsInfo.due > 0
+          ? `Repasar hoy (${srsInfo.due})`
+          : 'Iniciar repaso SRS';
+      }
     }
 
     // Récords por modo/continente

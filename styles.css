@@ -1310,6 +1310,16 @@ select:focus-visible {
   color: #FBF8F1;
 }
 
+.quiz-toast {
+  position: fixed;
+  top: 66px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  max-width: calc(100vw - 24px);
+  animation: none;
+}
+
 /* ==================== CONTROLES DE ZOOM Y LEYENDA ==================== */
 .map-controls {
   position: absolute;
@@ -2092,6 +2102,10 @@ select:focus-visible {
   #quiz-view {
     padding: 64px 12px 70px;
     align-items: flex-start;
+  }
+
+  .quiz-toast {
+    top: 54px;
   }
 
   .quiz-card-header {
