@@ -556,12 +556,7 @@
   }
 
   function fitContinentView(continent, instant = false) {
-    // Encuadres optimizados para que Samoa y Tonga queden a la derecha junto a Fiyi
-    const CUSTOM_VIEWS = {
-      'Todos':   { x: 46,  y: 0,   w: 1000, h: 467 },
-      'Oceanía': { x: 790, y: 220, w: 300,  h: 215 }
-    };
-    const view = CUSTOM_VIEWS[continent] || MAP_DATA.views[continent] || MAP_DATA.views['Todos'];
+    const view = MAP_DATA.views[continent] || MAP_DATA.views['Todos'];
     // Ajustar relación de aspecto para que no se deforme
     const aspect = MAP_DATA.height / MAP_DATA.width;
     let w = view.w;
