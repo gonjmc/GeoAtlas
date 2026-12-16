@@ -249,6 +249,7 @@ select:focus-visible {
   border-radius: var(--radius-md);
   box-shadow: 0 3px 0 var(--shadow-hard);
   color: var(--ink);
+  contain: layout style paint;
 }
 
 .hud-divider {
@@ -740,18 +741,22 @@ select:focus-visible {
   stroke-width: 1.85px;
 }
 
-/* Base opaca bajo tierra: oculta el trazo costero hacia el interior y respalda continentes atenuados */
-.land-base-fill {
+/* Costa grabada + relleno opaco unificados en 1 sola pasada (ahorra 3× geometría) */
+.coast-and-land {
   fill: var(--land-decor);
-  stroke: var(--land-decor);
-  stroke-width: 0.45px;
+  stroke: var(--coast-stroke);
+  stroke-width: 1.85px;
+  paint-order: stroke fill;
 }
 
-/* Textura sutil de papel y relieve solo sobre las masas de tierra */
-.land-relief-overlay {
-  fill: url(#land-paper-grain);
-  stroke: none;
-  opacity: var(--relief-opacity);
+/* LOD: en vista global alejada ocultamos lagos diminutos y simplificamos guiones para 60 FPS en PCs modestos */
+#world-svg.lod-far #layer-lakes {
+  display: none;
+}
+
+#world-svg.lod-far .border-line {
+  stroke-dasharray: none;
+  stroke-width: 0.65px;
 }
 
 /* Polígonos del mapa */
@@ -770,7 +775,6 @@ select:focus-visible {
   stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
   cursor: var(--cursor-map-aim);
-  transition: fill 0.14s ease, stroke 0.14s ease, opacity 0.18s ease;
 }
 
 .country-path:hover,
@@ -860,37 +864,42 @@ select:focus-visible {
 }
 
 .micro-hit {
+  r: var(--micro-hit-r, 5.5);
   fill: transparent;
   stroke: none;
   pointer-events: all;
   cursor: var(--cursor-map-aim);
 }
 
+.micro-marker.has-poly .micro-hit {
+  r: var(--micro-hit-poly-r, 4.6);
+}
+
 .micro-sheen {
+  r: var(--micro-ring-r, 3.45);
   fill: none;
   stroke: var(--micro-ring-sheen);
   stroke-width: 2.3px;
   vector-effect: non-scaling-stroke;
   pointer-events: none;
-  transition: opacity 0.14s ease;
 }
 
 .micro-ring {
+  r: var(--micro-ring-r, 3.45);
   fill: transparent;
   stroke: var(--micro-ring-stroke);
   stroke-width: 1.05px;
   vector-effect: non-scaling-stroke;
   pointer-events: none;
-  transition: fill 0.14s ease, fill-opacity 0.14s ease, stroke 0.14s ease, stroke-width 0.14s ease, opacity 0.14s ease;
 }
 
 .micro-core {
+  r: var(--micro-core-r, 1.05);
   fill: var(--land-fill);
   stroke: var(--land-stroke);
   stroke-width: 0.72px;
   vector-effect: non-scaling-stroke;
   pointer-events: none;
-  transition: fill 0.14s ease, stroke 0.14s ease, stroke-width 0.14s ease;
 }
 
 .micro-marker.has-poly .micro-ring {

@@ -191,8 +191,13 @@
     mapContainer: document.getElementById('map-container'),
     svg: document.getElementById('world-svg'),
     landSilhouette: document.getElementById('land-silhouette'),
-    paperPattern: document.getElementById('land-paper-grain'),
     missHatchPattern: document.getElementById('miss-hatch'),
+    tileUnderlay: document.getElementById('tile-underlay'),
+    tileUnderlayLeft: document.getElementById('tile-underlay-left'),
+    tileUnderlayRight: document.getElementById('tile-underlay-right'),
+    tileOverlay: document.getElementById('tile-overlay'),
+    tileOverlayLeft: document.getElementById('tile-overlay-left'),
+    tileOverlayRight: document.getElementById('tile-overlay-right'),
     layerDecor: document.getElementById('layer-decor'),
     layerCountries: document.getElementById('layer-countries'),
     layerLakes: document.getElementById('layer-lakes'),
@@ -254,9 +259,15 @@
     btnResetStats: document.getElementById('btn-reset-stats')
   };
 
-  // Índices rápidos de elementos SVG por código de país
+  // Índices rápidos de elementos SVG por código de país + grupos de tiles para culling horizontal
   const svgPathsByCode = {};
   const svgMicrosByCode = {};
+  const countryTileGroups = [];
+  const microTileGroups = [];
+  const tileVisibilityCache = [true, true, true];
+  let pendingVbRaf = null;
+  let lastZoomW = -1;
+  let lastLodFar = null;
 
   // ==================== UTILIDADES ====================
   function shuffle(arr) {
@@ -668,6 +679,7 @@
         svgPathsByCode[code].push(p);
         tileG.appendChild(p);
       });
+      countryTileGroups.push(tileG);
       countryFrag.appendChild(tileG);
     });
     el.layerCountries.appendChild(countryFrag);
@@ -758,6 +770,7 @@
         svgMicrosByCode[c.code].push(g);
         tileG.appendChild(g);
       });
+      microTileGroups.push(tileG);
       microFrag.appendChild(tileG);
     });
     el.layerMicros.appendChild(microFrag);
@@ -766,45 +779,72 @@
     setupMapInteractions();
   }
 
+  function scheduleViewBox() {
+    if (pendingVbRaf !== null) return;
+    pendingVbRaf = requestAnimationFrame(() => {
+      pendingVbRaf = null;
+      applyViewBox();
+    });
+  }
+
+  function updateTileCulling(vx, vw) {
+    const W = MAP_DATA.width;
+    const offsets = [-W, 0, W];
+    const underlayEls = [el.tileUnderlayLeft, el.tileUnderlay, el.tileUnderlayRight];
+    const overlayEls = [el.tileOverlayLeft, el.tileOverlay, el.tileOverlayRight];
+
+    for (let i = 0; i < 3; i++) {
+      const tx = offsets[i];
+      const visible = (tx + W > vx - 12) && (tx < vx + vw + 12);
+      if (visible !== tileVisibilityCache[i]) {
+        tileVisibilityCache[i] = visible;
+        const disp = visible ? '' : 'none';
+        if (underlayEls[i]) underlayEls[i].style.display = disp;
+        if (overlayEls[i]) overlayEls[i].style.display = disp;
+        if (countryTileGroups[i]) countryTileGroups[i].style.display = disp;
+        if (microTileGroups[i]) microTileGroups[i].style.display = disp;
+      }
+    }
+  }
+
   function applyViewBox() {
     const { x, y, w, h } = state.vb;
     el.svg.setAttribute('viewBox', `${x.toFixed(2)} ${y.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)}`);
 
-    // Mantener la textura de papel y el tramado de fallos a escala física constante sin importar el nivel de zoom
-    if (el.paperPattern || el.missHatchPattern) {
+    // Culling horizontal: oculta tiles fuera de pantalla (-66% geometría en zoom)
+    updateTileCulling(x, w);
+
+    // Solo recalcular escala de microestados, tramado y LOD cuando el zoom cambie >2% (0 coste en pan puro)
+    if (lastZoomW > 0 && Math.abs(w - lastZoomW) / lastZoomW < 0.02) {
+      return;
+    }
+    lastZoomW = w;
+
+    if (el.missHatchPattern) {
       const patScale = (w / MAP_DATA.width).toFixed(4);
       if (patScale !== state.lastPatternScale) {
         state.lastPatternScale = patScale;
-        if (el.paperPattern) {
-          el.paperPattern.setAttribute('patternTransform', `scale(${patScale})`);
-        }
-        if (el.missHatchPattern) {
-          el.missHatchPattern.setAttribute('patternTransform', `scale(${patScale}) rotate(45)`);
-        }
+        el.missHatchPattern.setAttribute('patternTransform', `scale(${patScale}) rotate(45)`);
       }
     }
 
-    // Escalar suavemente los aros grabados según el zoom (área táctil generosa + aro fino tipo lupa)
     const zoomFactor = MAP_DATA.width / w;
+    const isFar = zoomFactor < 1.7;
+    if (isFar !== lastLodFar) {
+      lastLodFar = isFar;
+      el.svg.classList.toggle('lod-far', isFar);
+    }
+
+    // 1 escritura de CSS Custom Properties en vez de 180 mutaciones DOM
     const hitR = Math.max(1.2, Math.min(5.8, 5.5 / Math.pow(zoomFactor, 0.70)));
     const hitRPoly = Math.max(1.05, hitR * 0.85);
     const ringR = Math.max(1.18, Math.min(3.5, 3.45 / Math.pow(zoomFactor, 0.56)));
     const coreR = Math.max(0.45, Math.min(1.1, 1.05 / Math.pow(zoomFactor, 0.50)));
 
-    const hitRStr = hitR.toFixed(2);
-    const hitRPolyStr = hitRPoly.toFixed(2);
-    const ringRStr = ringR.toFixed(2);
-    const coreRStr = coreR.toFixed(2);
-
-    Object.values(svgMicrosByCode).forEach(groupList => {
-      groupList.forEach(g => {
-        const { hit, sheen, ring, core } = g._parts;
-        hit.setAttribute('r', g.dataset.hasPoly === '1' ? hitRPolyStr : hitRStr);
-        sheen.setAttribute('r', ringRStr);
-        ring.setAttribute('r', ringRStr);
-        if (core) core.setAttribute('r', coreRStr);
-      });
-    });
+    el.svg.style.setProperty('--micro-hit-r', hitR.toFixed(2));
+    el.svg.style.setProperty('--micro-hit-poly-r', hitRPoly.toFixed(2));
+    el.svg.style.setProperty('--micro-ring-r', ringR.toFixed(2));
+    el.svg.style.setProperty('--micro-core-r', coreR.toFixed(2));
   }
 
   function wrapWorldX(x) {
@@ -923,7 +963,7 @@
       w: clampedW,
       h: clampedH
     });
-    applyViewBox();
+    scheduleViewBox();
   }
 
   function setupMapInteractions() {
@@ -943,13 +983,16 @@
         e.target.closest('.map-controls') ||
         e.target.closest('.map-legend')
       ) return;
+      const rect = el.svg.getBoundingClientRect();
       state.isDragging = true;
       state.dragMoved = false;
       state.dragStart = {
         x: e.clientX,
         y: e.clientY,
         vbX: state.vb.x,
-        vbY: state.vb.y
+        vbY: state.vb.y,
+        rectW: rect.width || 1,
+        rectH: rect.height || 1
       };
       el.mapContainer.classList.add('dragging');
     });
@@ -963,9 +1006,8 @@
       }
       if (!state.dragMoved) return;
 
-      const rect = el.svg.getBoundingClientRect();
-      const scaleX = state.vb.w / rect.width;
-      const scaleY = state.vb.h / rect.height;
+      const scaleX = state.vb.w / state.dragStart.rectW;
+      const scaleY = state.vb.h / state.dragStart.rectH;
 
       state.vb = clampViewBox({
         x: state.dragStart.vbX - dxPx * scaleX,
@@ -973,7 +1015,7 @@
         w: state.vb.w,
         h: state.vb.h
       });
-      applyViewBox();
+      scheduleViewBox();
     });
 
     window.addEventListener('pointerup', () => {
