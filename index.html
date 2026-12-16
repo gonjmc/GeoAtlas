@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GeoAtlas — Banderas y Capitales del Mundo</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,500..700;1,6..72,500..700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <script>
+    try {
+      const savedTheme = localStorage.getItem('geoatlas_theme_v1');
+      if (savedTheme === 'dark' || savedTheme === 'light') {
+        document.documentElement.setAttribute('data-theme', savedTheme);
+      }
+    } catch (_) {}
+  </script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- ==================== ISLA SUPERIOR IZQUIERDA: MARCA + MODOS ==================== -->
+    <header class="hud-island hud-top-left" aria-label="Navegación principal">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9.5"></circle>
+            <path d="M2.8 12h18.4"></path>
+            <path d="M12 2.5a14.5 14.5 0 0 1 3.8 9.5 14.5 14.5 0 0 1-3.8 9.5 14.5 14.5 0 0 1-3.8-9.5 14.5 14.5 0 0 1 3.8-9.5z"></path>
+          </svg>
+        </span>
+        <h1 class="brand-title">GeoAtlas</h1>
+      </div>
+
+      <span class="hud-divider" aria-hidden="true"></span>
+
+      <nav class="mode-tabs" role="tablist" aria-label="Modos de juego">
+        <button class="mode-tab active" data-mode="flag-map" role="tab" aria-selected="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 21V4"></path>
+            <path d="M4 4h12l-2.2 4.5L16 13H4"></path>
+          </svg>
+          <span>Banderas</span>
+        </button>
+        <button class="mode-tab" data-mode="capital-map" role="tab" aria-selected="false">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 20h18"></path>
+            <path d="M5 20V10"></path>
+            <path d="M10 20V10"></path>
+            <path d="M14 20V10"></path>
+            <path d="M19 20V10"></path>
+            <path d="M3 10l9-6 9 6"></path>
+          </svg>
+          <span>Capitales</span>
+        </button>
+        <button class="mode-tab" data-mode="capital-quiz" role="tab" aria-selected="false">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7.5" height="7.5" rx="1.5"></rect>
+            <rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"></rect>
+            <rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"></rect>
+            <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"></rect>
+          </svg>
+          <span>Quiz</span>
+        </button>
+      </nav>
+    </header>
+
+    <!-- ==================== ISLA SUPERIOR DERECHA: RONDA + ACCIONES ==================== -->
+    <div class="hud-island hud-top-right" aria-label="Controles de partida">
+      <label class="select-wrap" title="Número de países por partida">
+        <span class="sr-only">Longitud de ronda</span>
+        <select id="round-size" aria-label="Longitud de ronda">
+          <option value="15">15 países</option>
+          <option value="30">30 países</option>
+          <option value="all" selected>Todos</option>
+        </select>
+      </label>
+
+      <span class="hud-divider" aria-hidden="true"></span>
+
+      <button id="btn-restart" class="island-btn island-btn-icon" title="Reiniciar partida" aria-label="Reiniciar partida">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+          <path d="M3 3v5h5"></path>
+        </svg>
+      </button>
+
+      <button id="btn-stats" class="island-btn" title="Estadísticas y récords">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 20V13"></path>
+          <path d="M10 20V8"></path>
+          <path d="M16 20V4"></path>
+          <path d="M21 20H3"></path>
+        </svg>
+        <span class="btn-label">Stats</span>
+      </button>
+
+      <button id="btn-theme" class="island-btn island-btn-icon" title="Cambiar tema claro/oscuro" aria-label="Cambiar tema">
+        <span id="theme-icon" class="theme-icon" aria-hidden="true">
+          <svg class="icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"></path>
+          </svg>
+          <svg class="icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2.5M12 19.5V22M4.93 4.93l1.77 1.77M17.3 17.3l1.77 1.77M2 12h2.5M19.5 12H22M4.93 19.07l1.77-1.77M17.3 6.7l1.77-1.77"></path>
+          </svg>
+        </span>
+      </button>
+    </div>
+
+    <!-- ==================== ESCENARIO FULL-BLEED ==================== -->
+    <main class="main-stage">
+      <!-- ==================== VISTA MAPA (Banderas->Mapa y Capitales->Mapa) ==================== -->
+      <section id="map-view" class="stage-view active">
+        <!-- STACK CENTRAL: TARJETA DE OBJETIVO + TOAST SIN SOLAPARSE -->
+        <div class="prompt-stack">
+          <div class="floating-prompt" id="map-prompt-card">
+            <div class="prompt-top-row">
+              <div class="prompt-left">
+                <div id="prompt-flag-box" class="prompt-flag-box">
+                  <img id="prompt-flag-img" alt="Bandera del país objetivo" />
+                  <span id="prompt-flag-emoji" class="prompt-flag-emoji hidden"></span>
+                </div>
+                <div class="prompt-info">
+                  <div class="prompt-meta-row">
+                    <span id="prompt-kicker" class="prompt-kicker">ENCUENTRA EN EL MAPA</span>
+                    <div id="hud-tries" class="tries-indicator" title="Intentos restantes" aria-label="Intentos restantes">
+                      <span class="try-dot"></span>
+                      <span class="try-dot"></span>
+                      <span class="try-dot"></span>
+                    </div>
+                  </div>
+                  <h2 id="prompt-title" class="prompt-title">Cargando...</h2>
+                  <p id="prompt-hint" class="prompt-hint hidden"></p>
+                </div>
+              </div>
+
+              <div class="prompt-actions">
+                <button id="btn-hint" class="ghost-btn" title="Mostrar pista">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M9 18h6"></path>
+                    <path d="M10 22h4"></path>
+                    <path d="M12 2a7 7 0 0 0-4 12.7c.7.6 1 1.3 1 2.3h6c0-1 .3-1.7 1-2.3A7 7 0 0 0 12 2z"></path>
+                  </svg>
+                  <span>Pista</span>
+                </button>
+                <button id="btn-skip" class="ghost-btn" title="Mostrar respuesta y pasar">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M5 12h14"></path>
+                    <path d="M13 6l6 6-6 6"></path>
+                  </svg>
+                  <span>Ver país</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="prompt-telemetry">
+              <div class="metric" title="Progreso de la ronda">
+                <span class="metric-label">PROGRESO</span>
+                <strong id="hud-progress">0 / 0</strong>
+              </div>
+              <div class="metric" title="Racha actual de aciertos a la primera">
+                <span class="metric-label">RACHA</span>
+                <span class="metric-streak-wrap">
+                  <svg class="streak-bolt" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                  </svg>
+                  <strong id="hud-streak">0</strong>
+                </span>
+              </div>
+              <div class="metric" title="Precisión a la primera">
+                <span class="metric-label">PRECISIÓN</span>
+                <strong id="hud-accuracy">100%</strong>
+              </div>
+              <div class="metric" title="Tiempo transcurrido">
+                <span class="metric-label">TIEMPO</span>
+                <strong id="hud-timer">00:00</strong>
+              </div>
+            </div>
+
+            <div class="card-progress-track" aria-hidden="true">
+              <div id="hud-progress-fill" class="card-progress-fill"></div>
+            </div>
+          </div>
+
+          <!-- FEEDBACK FLOTANTE (TOAST DE ACIERTO/FALLO) -->
+          <div id="map-toast" class="map-toast hidden" role="status" aria-live="polite"></div>
+        </div>
+
+        <!-- CONTENEDOR DEL MAPA SVG INTERACTIVO -->
+        <div class="map-container" id="map-container">
+          <svg id="world-svg" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Mapamundi interactivo">
+            <defs>
+              <g id="land-silhouette"></g>
+              <pattern id="land-paper-grain" width="96" height="96" patternUnits="userSpaceOnUse">
+                <image href="data:image/png;base64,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" width="96" height="96" />
+              </pattern>
+              <pattern id="miss-hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                <rect width="7" height="7" class="miss-hatch-bg" />
+                <line x1="0" y1="0" x2="0" y2="7" class="miss-hatch-line" />
+              </pattern>
+              <filter id="coastal-bathymetry" x="-1%" y="-1%" width="102%" height="102%" color-interpolation-filters="sRGB">
+                <feMorphology in="SourceAlpha" operator="dilate" radius="0.5" result="dilated" />
+                <feGaussianBlur in="dilated" stdDeviation="0.5" result="haloBlur" />
+                <feFlood id="bathymetry-flood" flood-color="#DCE9EF" flood-opacity="0.72" result="haloColor" />
+                <feComposite in="haloColor" in2="haloBlur" operator="in" result="coastalHalo" />
+                <feMerge>
+                  <feMergeNode in="coastalHalo" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+            </defs>
+            <g id="map-viewport">
+              <g id="tile-underlay" aria-hidden="true">
+                <g id="layer-bathymetry">
+                  <use href="#land-silhouette" class="bathymetry-outer" />
+                  <use href="#land-silhouette" class="bathymetry-inner" />
+                </g>
+                <g id="layer-coastline">
+                  <use href="#land-silhouette" class="coast-relief-shadow" />
+                  <use href="#land-silhouette" class="coast-ink-outline" />
+                </g>
+                <g id="layer-land-base">
+                  <use href="#land-silhouette" class="land-base-fill" />
+                </g>
+                <g id="layer-decor"></g>
+              </g>
+              <use href="#tile-underlay" x="-1000" aria-hidden="true" />
+              <use href="#tile-underlay" x="1000" aria-hidden="true" />
+              <g id="layer-land">
+                <g id="layer-countries"></g>
+              </g>
+              <g id="tile-overlay" aria-hidden="true">
+                <g id="layer-land-relief">
+                  <use href="#land-silhouette" class="land-relief-overlay" />
+                </g>
+                <g id="layer-lakes"></g>
+                <g id="layer-borders"></g>
+              </g>
+              <use href="#tile-overlay" x="-1000" aria-hidden="true" />
+              <use href="#tile-overlay" x="1000" aria-hidden="true" />
+              <g id="layer-microstates"></g>
+              <g id="layer-effects"></g>
+            </g>
+          </svg>
+
+          <!-- CONTROLES DE ZOOM / PAN (SEGMENTADO VERTICAL) -->
+          <div class="map-controls hud-island" aria-label="Controles de zoom">
+            <button id="zoom-in" class="map-ctrl-btn" title="Acercar (+)" aria-label="Acercar">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
+                <path d="M8 3v10M3 8h10" />
+              </svg>
+            </button>
+            <button id="zoom-out" class="map-ctrl-btn" title="Alejar (-)" aria-label="Alejar">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
+                <path d="M3 8h10" />
+              </svg>
+            </button>
+            <button id="zoom-reset" class="map-ctrl-btn" title="Centrar vista" aria-label="Centrar vista">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="8" cy="8" r="2.8" />
+                <path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2" />
+              </svg>
+            </button>
+          </div>
+
+          <!-- LEYENDA CARTOGRÁFICA COMPACTA -->
+          <div class="map-legend hud-island" aria-label="Leyenda de resultados">
+            <span>
+              <i class="swatch-trio" aria-hidden="true">
+                <b class="swatch-seg swatch-seg-a"></b>
+                <b class="swatch-seg swatch-seg-b"></b>
+                <b class="swatch-seg swatch-seg-c"></b>
+              </i>
+              Acertado
+            </span>
+            <span><i class="swatch swatch-miss" aria-hidden="true"></i> Fallado</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VISTA QUIZ CAPITALES (4 OPCIONES) ==================== -->
+      <section id="quiz-view" class="stage-view hidden">
+        <div class="quiz-shell">
+          <div class="quiz-card">
+            <div class="quiz-card-header">
+              <div class="quiz-direction-toggle" role="group" aria-label="Dirección del quiz">
+                <button class="dir-btn active" data-dir="country-to-capital">País → Capital</button>
+                <button class="dir-btn" data-dir="capital-to-country">Capital → País</button>
+              </div>
+              <div class="hud-metrics quiz-metrics">
+                <div class="metric">
+                  <span class="metric-label">PROGRESO</span>
+                  <strong id="quiz-progress">0 / 0</strong>
+                </div>
+                <div class="metric">
+                  <span class="metric-label">RACHA</span>
+                  <span class="metric-streak-wrap">
+                    <svg class="streak-bolt" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                    </svg>
+                    <strong id="quiz-streak">0</strong>
+                  </span>
+                </div>
+                <div class="metric">
+                  <span class="metric-label">PRECISIÓN</span>
+                  <strong id="quiz-accuracy">100%</strong>
+                </div>
+                <div class="metric">
+                  <span class="metric-label">TIEMPO</span>
+                  <strong id="quiz-timer">00:00</strong>
+                </div>
+              </div>
+            </div>
+
+            <div class="quiz-progress-track" aria-hidden="true">
+              <div id="quiz-progress-fill" class="card-progress-fill"></div>
+            </div>
+
+            <div class="quiz-body">
+              <div class="quiz-question-header">
+                <div id="quiz-flag-wrap" class="quiz-flag-wrap">
+                  <img id="quiz-flag-img" alt="Bandera del país" />
+                  <span id="quiz-flag-emoji" class="prompt-flag-emoji hidden"></span>
+                </div>
+                <span id="quiz-kicker" class="prompt-kicker">¿CUÁL ES LA CAPITAL DE...</span>
+                <h2 id="quiz-question" class="quiz-question">España</h2>
+                <span id="quiz-continent-badge" class="continent-badge">Europa</span>
+              </div>
+
+              <div class="quiz-options" id="quiz-options">
+                <!-- 4 botones generados dinámicamente -->
+              </div>
+
+              <div id="quiz-feedback" class="quiz-feedback hidden">
+                <p id="quiz-feedback-text"></p>
+                <button id="quiz-next-btn" class="primary-btn">Siguiente →</button>
+              </div>
+              <p class="quiz-shortcut-hint">Teclas <kbd>1</kbd>–<kbd>4</kbd> para responder · <kbd>Enter</kbd> para continuar</p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- ==================== DOCK INFERIOR: FILTRO DE CONTINENTES ==================== -->
+    <nav class="hud-island hud-bottom-dock" aria-label="Filtrar por continente">
+      <div class="continent-pills" id="continent-pills">
+        <button class="pill active" data-continent="Todos">Mundo <small>197</small></button>
+        <button class="pill" data-continent="Europa">Europa <small>45</small></button>
+        <button class="pill" data-continent="América">América <small>35</small></button>
+        <button class="pill" data-continent="África">África <small>54</small></button>
+        <button class="pill" data-continent="Asia">Asia <small>49</small></button>
+        <button class="pill" data-continent="Oceanía">Oceanía <small>14</small></button>
+      </div>
+    </nav>
+  </div>
+
+  <!-- MODAL DE RESUMEN DE PARTIDA -->
+  <div id="summary-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="summary-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <span class="modal-eyebrow">RESUMEN DE RONDA</span>
+          <h2 id="summary-title">Ronda completada</h2>
+        </div>
+        <button class="close-btn" data-close="summary-modal" aria-label="Cerrar">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18"></path>
+          </svg>
+        </button>
+      </div>
+      <div class="summary-grid">
+        <div class="stat-box stat-box-accent">
+          <span class="stat-label">Precisión</span>
+          <strong id="sum-accuracy">0%</strong>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">Aciertos 1.ª</span>
+          <strong id="sum-score">0 / 0</strong>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">Mejor racha</span>
+          <strong id="sum-streak">0</strong>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">Tiempo</span>
+          <strong id="sum-time">00:00</strong>
+        </div>
+      </div>
+
+      <div id="sum-missed-section" class="missed-section hidden">
+        <h3>Países para repasar (<span id="sum-missed-count">0</span>)</h3>
+        <div id="sum-missed-list" class="missed-list"></div>
+      </div>
+
+      <div class="modal-actions">
+        <button id="btn-practice-missed" class="primary-btn hidden">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+            <path d="M3 3v5h5"></path>
+          </svg>
+          <span>Repasar solo los fallos</span>
+        </button>
+        <button id="btn-play-again" class="secondary-btn">Jugar otra vez</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL DE ESTADÍSTICAS GLOBALES -->
+  <div id="stats-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="stats-title">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <span class="modal-eyebrow">PERFIL DE ATLAS</span>
+          <h2 id="stats-title">Tus estadísticas</h2>
+        </div>
+        <button class="close-btn" data-close="stats-modal" aria-label="Cerrar">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18"></path>
+          </svg>
+        </button>
+      </div>
+
+      <div class="summary-grid">
+        <div class="stat-box">
+          <span class="stat-label">Partidas jugadas</span>
+          <strong id="st-games">0</strong>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">Mejor racha global</span>
+          <strong id="st-best-streak">0</strong>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">Aciertos totales</span>
+          <strong id="st-total-correct">0</strong>
+        </div>
+        <div class="stat-box stat-box-accent">
+          <span class="stat-label">Países dominados</span>
+          <strong id="st-mastered">0 / 197</strong>
+        </div>
+      </div>
+
+      <div class="stats-section">
+        <h3>Récords por modo y continente</h3>
+        <div id="st-records-table" class="records-list"></div>
+      </div>
+
+      <div class="stats-section">
+        <h3>Países que más te cuestan</h3>
+        <div id="st-hardest-list" class="missed-list"></div>
+      </div>
+
+      <div class="modal-actions">
+        <button id="btn-practice-hardest" class="primary-btn hidden">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="8"></circle>
+            <circle cx="12" cy="12" r="3"></circle>
+          </svg>
+          <span>Practicar mis difíciles</span>
+        </button>
+        <button id="btn-reset-stats" class="danger-btn">Borrar historial</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="data/countries.js"></script>
+  <script src="data/world-map.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

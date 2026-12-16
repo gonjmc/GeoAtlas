@@ -1,0 +1,1460 @@
+/* =========================================================
+   GeoAtlas — Lógica del juego (Mapa interactivo + Quiz)
+   100% Vanilla JS, funciona abriendo index.html directamente
+   ========================================================= */
+
+(function () {
+  'use strict';
+
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const STORAGE_KEY = 'geoatlas_stats_v1';
+  const THEME_KEY = 'geoatlas_theme_v1';
+  const MAX_TRIES = 3;
+
+  const COUNTRIES = window.COUNTRIES;
+  const MAP_DATA = window.WORLD_MAP;
+  const COUNTRY_BY_CODE = Object.fromEntries(COUNTRIES.map(c => [c.code, c]));
+  // Los 197 países tienen ahora su polígono real (Natural Earth 50m).
+  // Estos 39 microestados e islas muy pequeñas reciben además el aro grabado estilo lupa
+  // y un área de clic ampliada alrededor de su territorio real (sin tapar las islas).
+  const TINY_POLYGON_CODES = new Set([
+    // Europa (8)
+    'AD', 'LI', 'LU', 'MC', 'MT', 'SM', 'VA', 'XK',
+    // América / Caribe (8)
+    'AG', 'BB', 'DM', 'GD', 'KN', 'LC', 'TT', 'VC',
+    // África (8)
+    'CV', 'DJ', 'GM', 'KM', 'MU', 'SC', 'ST', 'SZ',
+    // Asia (7)
+    'BH', 'BN', 'LB', 'MV', 'PS', 'QA', 'SG',
+    // Oceanía (8)
+    'FM', 'KI', 'MH', 'NR', 'PW', 'TO', 'TV', 'WS'
+  ]);
+
+  // Paleta política de 10 tonos cartográficos asignados de forma determinista y balanceada
+  // para evitar que países vecinos repitan el mismo tono al pintarse el atlas.
+  const ATLAS_PALETTE_SIZE = 10;
+  const ATLAS_COLOR_CLASSES = Array.from({ length: ATLAS_PALETTE_SIZE }, (_, i) => `atlas-c${i}`);
+
+  function buildAtlasColorMap() {
+    const majorPairs = [
+      ['US', 'CA'], ['US', 'MX'], ['MX', 'GT'], ['BR', 'AR'], ['BR', 'CO'], ['BR', 'PE'],
+      ['BR', 'BO'], ['BR', 'VE'], ['BR', 'PY'], ['BR', 'UY'], ['AR', 'CL'], ['AR', 'BO'],
+      ['AR', 'PY'], ['AR', 'UY'], ['PE', 'EC'], ['PE', 'CL'], ['PE', 'BO'], ['CO', 'VE'],
+      ['RU', 'CN'], ['RU', 'KZ'], ['RU', 'MN'], ['RU', 'UA'], ['RU', 'BY'], ['RU', 'FI'],
+      ['RU', 'NO'], ['RU', 'PL'], ['RU', 'GE'], ['RU', 'AZ'], ['CN', 'IN'], ['CN', 'KZ'],
+      ['CN', 'MN'], ['CN', 'PK'], ['CN', 'MM'], ['CN', 'VN'], ['CN', 'KP'], ['CN', 'LA'],
+      ['IN', 'PK'], ['IN', 'BD'], ['IN', 'NP'], ['IN', 'MM'], ['IR', 'IQ'], ['IR', 'AF'],
+      ['IR', 'PK'], ['IR', 'TR'], ['SA', 'YE'], ['SA', 'OM'], ['SA', 'IQ'], ['SA', 'JO'],
+      ['FR', 'ES'], ['FR', 'DE'], ['FR', 'IT'], ['FR', 'BE'], ['FR', 'CH'], ['ES', 'PT'],
+      ['DE', 'PL'], ['DE', 'CZ'], ['DE', 'AT'], ['DE', 'NL'], ['DE', 'DK'], ['PL', 'UA'],
+      ['PL', 'BY'], ['PL', 'CZ'], ['SE', 'NO'], ['SE', 'FI'], ['GB', 'IE'], ['TR', 'SY'],
+      ['TR', 'GR'], ['EG', 'LY'], ['EG', 'SD'], ['DZ', 'MA'], ['DZ', 'LY'], ['DZ', 'ML'],
+      ['DZ', 'NE'], ['DZ', 'MR'], ['LY', 'TD'], ['LY', 'NE'], ['SD', 'TD'], ['SD', 'ET'],
+      ['SD', 'SS'], ['ET', 'KE'], ['ET', 'SO'], ['CD', 'AO'], ['CD', 'ZM'], ['CD', 'TZ'],
+      ['CD', 'UG'], ['CD', 'CF'], ['CD', 'CG'], ['CD', 'SS'], ['ZA', 'NA'], ['ZA', 'BW'],
+      ['ZA', 'ZW'], ['ZA', 'MZ'], ['NG', 'CM'], ['NG', 'NE'], ['NG', 'BJ'], ['ID', 'MY'],
+      ['ID', 'PG'], ['AU', 'PG'], ['AU', 'NZ']
+    ];
+    const explicitNeighbors = {};
+    majorPairs.forEach(([a, b]) => {
+      (explicitNeighbors[a] || (explicitNeighbors[a] = [])).push(b);
+      (explicitNeighbors[b] || (explicitNeighbors[b] = [])).push(a);
+    });
+
+    const colorByCode = {};
+    const assigned = [];
+    const sorted = COUNTRIES.slice().sort((a, b) => a.code.localeCompare(b.code));
+
+    sorted.forEach(c => {
+      const code = c.code;
+      const pt = MAP_DATA.points[code];
+      const forbidden = new Set();
+
+      // 1. Evitar colisiones con vecinos grandes explícitos
+      (explicitNeighbors[code] || []).forEach(nb => {
+        if (colorByCode[nb] !== undefined) forbidden.add(colorByCode[nb]);
+      });
+
+      // 2. Evitar colisiones con los 6 países ya coloreados más cercanos
+      if (pt && assigned.length > 0) {
+        const nearest = assigned
+          .map(other => {
+            const dx = pt.x - other.x;
+            const dy = pt.y - other.y;
+            return { color: other.color, distSq: dx * dx + dy * dy };
+          })
+          .sort((a, b) => a.distSq - b.distSq)
+          .slice(0, 6);
+        nearest.forEach(n => forbidden.add(n.color));
+      }
+
+      // Hash determinista del código ISO para variedad orgánica global
+      const seed = (code.charCodeAt(0) * 13 + code.charCodeAt(1) * 7) % ATLAS_PALETTE_SIZE;
+      let chosen = seed;
+      for (let offset = 0; offset < ATLAS_PALETTE_SIZE; offset++) {
+        const candidate = (seed + offset) % ATLAS_PALETTE_SIZE;
+        if (!forbidden.has(candidate)) {
+          chosen = candidate;
+          break;
+        }
+      }
+
+      colorByCode[code] = chosen;
+      if (pt) assigned.push({ code, x: pt.x, y: pt.y, color: chosen });
+    });
+
+    return colorByCode;
+  }
+
+  const ATLAS_COLOR_BY_CODE = buildAtlasColorMap();
+
+  function getAtlasColorClass(code) {
+    const idx = ATLAS_COLOR_BY_CODE[code] ?? 0;
+    return `atlas-c${idx}`;
+  }
+
+  // ==================== ESTADO GLOBAL ====================
+  const state = {
+    mode: 'flag-map',          // 'flag-map' | 'capital-map' | 'capital-quiz'
+    continent: 'Todos',        // 'Todos' | 'Europa' | 'América' | 'África' | 'Asia' | 'Oceanía'
+    roundSize: 'all',          // '15' | '30' | 'all'
+    quizDir: 'country-to-capital', // 'country-to-capital' | 'capital-to-country'
+
+    queue: [],                 // Array de países de la ronda actual
+    index: 0,                  // Índice actual en queue
+    tries: 0,                  // Intentos fallidos en el país actual
+    hintLevel: 0,              // 0, 1, 2
+    revealed: false,           // Si el país actual está revelado esperando clic
+    quizAnswered: false,       // En modo quiz, si ya se respondió la pregunta actual
+
+    firstTryHits: 0,
+    totalCompleted: 0,
+    streak: 0,
+    bestStreakRound: 0,
+    missedCodes: [],           // Países fallados o >1 intento en esta ronda
+    countryResults: {},        // code -> 'first' | 'second' | 'miss'
+
+    startTime: 0,
+    timerId: null,
+    toastTimer: null,
+
+    // Vista SVG (pan/zoom)
+    vb: { x: 0, y: 0, w: MAP_DATA.width, h: MAP_DATA.height },
+    lastPatternScale: null,
+    animFrame: null,
+    isDragging: false,
+    dragMoved: false,
+    dragStart: { x: 0, y: 0, vbX: 0, vbY: 0 }
+  };
+
+  // ==================== REFERENCIAS DOM ====================
+  const el = {
+    modeTabs: document.querySelectorAll('.mode-tab'),
+    continentPills: document.querySelectorAll('.pill'),
+    roundSize: document.getElementById('round-size'),
+    btnRestart: document.getElementById('btn-restart'),
+    btnStats: document.getElementById('btn-stats'),
+    btnTheme: document.getElementById('btn-theme'),
+    themeIcon: document.getElementById('theme-icon'),
+
+    mapView: document.getElementById('map-view'),
+    quizView: document.getElementById('quiz-view'),
+
+    // Mapa HUD
+    promptFlagBox: document.getElementById('prompt-flag-box'),
+    promptFlagImg: document.getElementById('prompt-flag-img'),
+    promptFlagEmoji: document.getElementById('prompt-flag-emoji'),
+    promptKicker: document.getElementById('prompt-kicker'),
+    promptTitle: document.getElementById('prompt-title'),
+    promptHint: document.getElementById('prompt-hint'),
+    hudProgress: document.getElementById('hud-progress'),
+    hudProgressFill: document.getElementById('hud-progress-fill'),
+    hudTries: document.getElementById('hud-tries'),
+    hudStreak: document.getElementById('hud-streak'),
+    hudAccuracy: document.getElementById('hud-accuracy'),
+    hudTimer: document.getElementById('hud-timer'),
+    btnHint: document.getElementById('btn-hint'),
+    btnSkip: document.getElementById('btn-skip'),
+    mapToast: document.getElementById('map-toast'),
+
+    // Mapa SVG
+    mapContainer: document.getElementById('map-container'),
+    svg: document.getElementById('world-svg'),
+    landSilhouette: document.getElementById('land-silhouette'),
+    paperPattern: document.getElementById('land-paper-grain'),
+    missHatchPattern: document.getElementById('miss-hatch'),
+    layerDecor: document.getElementById('layer-decor'),
+    layerCountries: document.getElementById('layer-countries'),
+    layerLakes: document.getElementById('layer-lakes'),
+    layerBorders: document.getElementById('layer-borders'),
+    layerMicros: document.getElementById('layer-microstates'),
+    layerEffects: document.getElementById('layer-effects'),
+    zoomIn: document.getElementById('zoom-in'),
+    zoomOut: document.getElementById('zoom-out'),
+    zoomReset: document.getElementById('zoom-reset'),
+
+    // Quiz
+    dirBtns: document.querySelectorAll('.dir-btn'),
+    quizProgress: document.getElementById('quiz-progress'),
+    quizProgressFill: document.getElementById('quiz-progress-fill'),
+    quizStreak: document.getElementById('quiz-streak'),
+    quizAccuracy: document.getElementById('quiz-accuracy'),
+    quizTimer: document.getElementById('quiz-timer'),
+    quizFlagWrap: document.getElementById('quiz-flag-wrap'),
+    quizFlagImg: document.getElementById('quiz-flag-img'),
+    quizFlagEmoji: document.getElementById('quiz-flag-emoji'),
+    quizKicker: document.getElementById('quiz-kicker'),
+    quizQuestion: document.getElementById('quiz-question'),
+    quizContinentBadge: document.getElementById('quiz-continent-badge'),
+    quizOptions: document.getElementById('quiz-options'),
+    quizFeedback: document.getElementById('quiz-feedback'),
+    quizFeedbackText: document.getElementById('quiz-feedback-text'),
+    quizNextBtn: document.getElementById('quiz-next-btn'),
+
+    // Modales
+    summaryModal: document.getElementById('summary-modal'),
+    sumAccuracy: document.getElementById('sum-accuracy'),
+    sumScore: document.getElementById('sum-score'),
+    sumStreak: document.getElementById('sum-streak'),
+    sumTime: document.getElementById('sum-time'),
+    sumMissedSection: document.getElementById('sum-missed-section'),
+    sumMissedCount: document.getElementById('sum-missed-count'),
+    sumMissedList: document.getElementById('sum-missed-list'),
+    btnPracticeMissed: document.getElementById('btn-practice-missed'),
+    btnPlayAgain: document.getElementById('btn-play-again'),
+
+    statsModal: document.getElementById('stats-modal'),
+    stGames: document.getElementById('st-games'),
+    stBestStreak: document.getElementById('st-best-streak'),
+    stTotalCorrect: document.getElementById('st-total-correct'),
+    stMastered: document.getElementById('st-mastered'),
+    stRecordsTable: document.getElementById('st-records-table'),
+    stHardestList: document.getElementById('st-hardest-list'),
+    btnPracticeHardest: document.getElementById('btn-practice-hardest'),
+    btnResetStats: document.getElementById('btn-reset-stats')
+  };
+
+  // Índices rápidos de elementos SVG por código de país
+  const svgPathsByCode = {};
+  const svgMicrosByCode = {};
+
+  // ==================== UTILIDADES ====================
+  function shuffle(arr) {
+    const copy = arr.slice();
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+  }
+
+  function formatTime(sec) {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+  }
+
+  function setFlagVisual(imgEl, emojiEl, code) {
+    emojiEl.textContent = window.getFlagEmoji(code);
+    emojiEl.classList.add('hidden');
+    imgEl.classList.remove('hidden');
+    imgEl.onerror = function () {
+      imgEl.classList.add('hidden');
+      emojiEl.classList.remove('hidden');
+    };
+    imgEl.src = window.getFlagUrl(code);
+  }
+
+  // ==================== PERSISTENCIA (localStorage) ====================
+  function loadStats() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch (_) {}
+    return {
+      gamesPlayed: 0,
+      bestStreak: 0,
+      totalFirstHits: 0,
+      mastered: [],
+      misses: {},   // code -> count
+      records: {}   // "mode|continent" -> { bestAccuracy, bestStreak, bestTime }
+    };
+  }
+
+  function saveStats(stats) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(stats));
+    } catch (_) {}
+  }
+
+  function recordCountryOutcome(code, firstTry) {
+    const stats = loadStats();
+    if (firstTry) {
+      stats.totalFirstHits = (stats.totalFirstHits || 0) + 1;
+      if (!stats.mastered.includes(code)) {
+        stats.mastered.push(code);
+      }
+    } else {
+      stats.misses[code] = (stats.misses[code] || 0) + 1;
+    }
+    if (state.streak > (stats.bestStreak || 0)) {
+      stats.bestStreak = state.streak;
+    }
+    saveStats(stats);
+  }
+
+  function recordRoundSummary(accuracy, elapsedSec) {
+    const stats = loadStats();
+    stats.gamesPlayed = (stats.gamesPlayed || 0) + 1;
+    if (state.bestStreakRound > (stats.bestStreak || 0)) {
+      stats.bestStreak = state.bestStreakRound;
+    }
+    const key = state.mode + '|' + state.continent;
+    const prev = stats.records[key] || { bestAccuracy: 0, bestStreak: 0, bestTime: null };
+    if (accuracy > prev.bestAccuracy) prev.bestAccuracy = accuracy;
+    if (state.bestStreakRound > prev.bestStreak) prev.bestStreak = state.bestStreakRound;
+    if (prev.bestTime === null || (accuracy >= 80 && elapsedSec < prev.bestTime)) {
+      prev.bestTime = elapsedSec;
+    }
+    stats.records[key] = prev;
+    saveStats(stats);
+  }
+
+  // ==================== TEMA CLARO / OSCURO ====================
+  function initTheme() {
+    const saved = localStorage.getItem(THEME_KEY) || 'light';
+    applyTheme(saved);
+  }
+
+  function applyTheme(theme) {
+    document.documentElement.setAttribute('data-theme', theme);
+    try { localStorage.setItem(THEME_KEY, theme); } catch (_) {}
+  }
+
+  // ==================== RENDERIZADO DEL MAPA SVG ====================
+  function buildMap() {
+    // 0. Silueta unificada en <defs> para batimetría, costa sólida, base opaca y textura
+    if (el.landSilhouette) {
+      const silFrag = document.createDocumentFragment();
+      const addSilhouette = d => {
+        const p = document.createElementNS(SVG_NS, 'path');
+        p.setAttribute('d', d);
+        p.setAttribute('class', 'silhouette-shape');
+        silFrag.appendChild(p);
+      };
+      MAP_DATA.decor.forEach(addSilhouette);
+      Object.values(MAP_DATA.paths).forEach(addSilhouette);
+      el.landSilhouette.appendChild(silFrag);
+    }
+
+    // 1. Tierras decorativas (Groenlandia, territorios no soberanos)
+    const decorFrag = document.createDocumentFragment();
+    MAP_DATA.decor.forEach(d => {
+      const p = document.createElementNS(SVG_NS, 'path');
+      p.setAttribute('d', d);
+      p.setAttribute('class', 'land-decor');
+      decorFrag.appendChild(p);
+    });
+    el.layerDecor.appendChild(decorFrag);
+
+    // 2. Polígonos de países jugables (3 copias horizontales para arrastre infinito sin cortes)
+    const TILE_OFFSETS = [-MAP_DATA.width, 0, MAP_DATA.width];
+    const countryFrag = document.createDocumentFragment();
+    TILE_OFFSETS.forEach(offsetX => {
+      const tileG = document.createElementNS(SVG_NS, 'g');
+      if (offsetX !== 0) tileG.setAttribute('transform', `translate(${offsetX}, 0)`);
+      Object.entries(MAP_DATA.paths).forEach(([code, d]) => {
+        const p = document.createElementNS(SVG_NS, 'path');
+        p.setAttribute('d', d);
+        p.setAttribute('class', 'country-path');
+        p.dataset.code = code;
+        if (!svgPathsByCode[code]) svgPathsByCode[code] = [];
+        svgPathsByCode[code].push(p);
+        tileG.appendChild(p);
+      });
+      countryFrag.appendChild(tileG);
+    });
+    el.layerCountries.appendChild(countryFrag);
+
+    // 2b. Lagos reales (con islas interiores preservadas vía fill-rule="evenodd")
+    if (el.layerLakes && Array.isArray(MAP_DATA.lakes)) {
+      const lakesFrag = document.createDocumentFragment();
+      MAP_DATA.lakes.forEach(d => {
+        const p = document.createElementNS(SVG_NS, 'path');
+        p.setAttribute('d', d);
+        p.setAttribute('class', 'lake-path');
+        lakesFrag.appendChild(p);
+      });
+      el.layerLakes.appendChild(lakesFrag);
+    }
+
+    // 2c. Fronteras terrestres interiores en estilo punto-raya sepia grabada
+    if (el.layerBorders && Array.isArray(MAP_DATA.borders)) {
+      const bordersFrag = document.createDocumentFragment();
+      MAP_DATA.borders.forEach(d => {
+        const p = document.createElementNS(SVG_NS, 'path');
+        p.setAttribute('d', d);
+        p.setAttribute('class', 'border-line');
+        bordersFrag.appendChild(p);
+      });
+      el.layerBorders.appendChild(bordersFrag);
+    }
+
+    // 3. Microestados e islas pequeñas en 3 copias horizontales (símbolo de lupa grabada)
+    const microFrag = document.createDocumentFragment();
+    TILE_OFFSETS.forEach((offsetX, tileIdx) => {
+      const tileG = document.createElementNS(SVG_NS, 'g');
+      if (offsetX !== 0) tileG.setAttribute('transform', `translate(${offsetX}, 0)`);
+      COUNTRIES.forEach(c => {
+        const pt = MAP_DATA.points[c.code];
+        if (!pt) return;
+        const hasPoly = Boolean(MAP_DATA.paths[c.code]);
+        if (hasPoly && !TINY_POLYGON_CODES.has(c.code)) return;
+
+        const g = document.createElementNS(SVG_NS, 'g');
+        g.setAttribute('class', hasPoly ? 'micro-marker has-poly' : 'micro-marker');
+        g.dataset.code = c.code;
+        g.dataset.hasPoly = hasPoly ? '1' : '0';
+
+        const hit = document.createElementNS(SVG_NS, 'circle');
+        hit.setAttribute('class', 'micro-hit');
+        hit.setAttribute('cx', pt.x);
+        hit.setAttribute('cy', pt.y);
+        g.appendChild(hit);
+
+        const sheen = document.createElementNS(SVG_NS, 'circle');
+        sheen.setAttribute('class', 'micro-sheen');
+        sheen.setAttribute('cx', pt.x);
+        sheen.setAttribute('cy', pt.y);
+        g.appendChild(sheen);
+
+        const ring = document.createElementNS(SVG_NS, 'circle');
+        ring.setAttribute('class', 'micro-ring');
+        ring.setAttribute('cx', pt.x);
+        ring.setAttribute('cy', pt.y);
+        g.appendChild(ring);
+
+        let core = null;
+        if (!hasPoly) {
+          core = document.createElementNS(SVG_NS, 'circle');
+          core.setAttribute('class', 'micro-core');
+          core.setAttribute('cx', pt.x);
+          core.setAttribute('cy', pt.y);
+          g.appendChild(core);
+        }
+
+        g._parts = { hit, sheen, ring, core };
+        // Sincronizar hover bidireccional entre el aro y el polígono real de la misma copia
+        if (hasPoly) {
+          const p = svgPathsByCode[c.code] && svgPathsByCode[c.code][tileIdx];
+          g.addEventListener('pointerenter', () => {
+            if (p) p.classList.add('is-hovered');
+          });
+          g.addEventListener('pointerleave', () => {
+            if (p) p.classList.remove('is-hovered');
+          });
+          if (p) {
+            p.addEventListener('pointerenter', () => g.classList.add('is-hovered'));
+            p.addEventListener('pointerleave', () => g.classList.remove('is-hovered'));
+          }
+        }
+        if (!svgMicrosByCode[c.code]) svgMicrosByCode[c.code] = [];
+        svgMicrosByCode[c.code].push(g);
+        tileG.appendChild(g);
+      });
+      microFrag.appendChild(tileG);
+    });
+    el.layerMicros.appendChild(microFrag);
+
+    applyViewBox();
+    setupMapInteractions();
+  }
+
+  function applyViewBox() {
+    const { x, y, w, h } = state.vb;
+    el.svg.setAttribute('viewBox', `${x.toFixed(2)} ${y.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)}`);
+
+    // Mantener la textura de papel y el tramado de fallos a escala física constante sin importar el nivel de zoom
+    if (el.paperPattern || el.missHatchPattern) {
+      const patScale = (w / MAP_DATA.width).toFixed(4);
+      if (patScale !== state.lastPatternScale) {
+        state.lastPatternScale = patScale;
+        if (el.paperPattern) {
+          el.paperPattern.setAttribute('patternTransform', `scale(${patScale})`);
+        }
+        if (el.missHatchPattern) {
+          el.missHatchPattern.setAttribute('patternTransform', `scale(${patScale}) rotate(45)`);
+        }
+      }
+    }
+
+    // Escalar suavemente los aros grabados según el zoom (área táctil generosa + aro fino tipo lupa)
+    const zoomFactor = MAP_DATA.width / w;
+    const hitR = Math.max(1.2, Math.min(5.8, 5.5 / Math.pow(zoomFactor, 0.70)));
+    const hitRPoly = Math.max(1.05, hitR * 0.85);
+    const ringR = Math.max(1.18, Math.min(3.5, 3.45 / Math.pow(zoomFactor, 0.56)));
+    const coreR = Math.max(0.45, Math.min(1.1, 1.05 / Math.pow(zoomFactor, 0.50)));
+
+    const hitRStr = hitR.toFixed(2);
+    const hitRPolyStr = hitRPoly.toFixed(2);
+    const ringRStr = ringR.toFixed(2);
+    const coreRStr = coreR.toFixed(2);
+
+    Object.values(svgMicrosByCode).forEach(groupList => {
+      groupList.forEach(g => {
+        const { hit, sheen, ring, core } = g._parts;
+        hit.setAttribute('r', g.dataset.hasPoly === '1' ? hitRPolyStr : hitRStr);
+        sheen.setAttribute('r', ringRStr);
+        ring.setAttribute('r', ringRStr);
+        if (core) core.setAttribute('r', coreRStr);
+      });
+    });
+  }
+
+  function wrapWorldX(x) {
+    const W = MAP_DATA.width;
+    return ((x % W) + W) % W;
+  }
+
+  function clampViewBox(vb) {
+    const minW = 95;
+    const maxW = MAP_DATA.width;
+    const aspect = MAP_DATA.height / MAP_DATA.width;
+    let w = Math.max(minW, Math.min(maxW, vb.w));
+    let h = w * aspect;
+    // Arrastre horizontal infinito (envuelve suavemente módulo el ancho del mundo)
+    let x = wrapWorldX(vb.x);
+    let y = Math.max(-30, Math.min(MAP_DATA.height - h + 30, vb.y));
+    return { x, y, w, h };
+  }
+
+  function animateViewBox(targetVb, durationMs = 420) {
+    if (state.animFrame) cancelAnimationFrame(state.animFrame);
+    const startVb = { ...state.vb };
+    const endVb = clampViewBox(targetVb);
+    const W = MAP_DATA.width;
+    let dx = endVb.x - startVb.x;
+    if (dx > W / 2) dx -= W;
+    if (dx < -W / 2) dx += W;
+    const t0 = performance.now();
+
+    function step(now) {
+      const t = Math.min(1, (now - t0) / durationMs);
+      const ease = 1 - Math.pow(1 - t, 3);
+      state.vb.x = wrapWorldX(startVb.x + dx * ease);
+      state.vb.y = startVb.y + (endVb.y - startVb.y) * ease;
+      state.vb.w = startVb.w + (endVb.w - startVb.w) * ease;
+      state.vb.h = startVb.h + (endVb.h - startVb.h) * ease;
+      applyViewBox();
+      if (t < 1) {
+        state.animFrame = requestAnimationFrame(step);
+      } else {
+        state.animFrame = null;
+      }
+    }
+    state.animFrame = requestAnimationFrame(step);
+  }
+
+  function fitContinentView(continent, instant = false) {
+    // Encuadres optimizados para que Samoa y Tonga queden a la derecha junto a Fiyi
+    const CUSTOM_VIEWS = {
+      'Todos':   { x: 46,  y: 0,   w: 1000, h: 467 },
+      'Oceanía': { x: 790, y: 220, w: 300,  h: 215 }
+    };
+    const view = CUSTOM_VIEWS[continent] || MAP_DATA.views[continent] || MAP_DATA.views['Todos'];
+    // Ajustar relación de aspecto para que no se deforme
+    const aspect = MAP_DATA.height / MAP_DATA.width;
+    let w = view.w;
+    let h = view.h;
+    if (h / w > aspect) {
+      w = h / aspect;
+    } else {
+      h = w * aspect;
+    }
+    const cx = view.x + view.w / 2;
+    const cy = view.y + view.h / 2;
+    const target = { x: cx - w / 2, y: cy - h / 2, w, h };
+    if (instant) {
+      state.vb = clampViewBox(target);
+      applyViewBox();
+    } else {
+      animateViewBox(target, 450);
+    }
+  }
+
+  function focusCountryOnMap(code) {
+    const pt = MAP_DATA.points[code];
+    if (!pt) return;
+    const targetW = Math.min(state.vb.w, 340);
+    const aspect = MAP_DATA.height / MAP_DATA.width;
+    const targetH = targetW * aspect;
+    // Elegir la copia horizontal más cercana a la vista actual
+    const W = MAP_DATA.width;
+    const curCenterX = state.vb.x + state.vb.w / 2;
+    const candidates = [pt.x - W, pt.x, pt.x + W];
+    let bestX = pt.x;
+    let bestDist = Infinity;
+    candidates.forEach(cx => {
+      const dist = Math.abs(cx - curCenterX);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestX = cx;
+      }
+    });
+    animateViewBox({
+      x: bestX - targetW / 2,
+      y: pt.y - targetH / 2,
+      w: targetW,
+      h: targetH
+    }, 500);
+  }
+
+  function zoomByFactor(factor, clientX, clientY) {
+    if (state.animFrame) {
+      cancelAnimationFrame(state.animFrame);
+      state.animFrame = null;
+    }
+    const rect = el.svg.getBoundingClientRect();
+    const relX = clientX !== undefined ? (clientX - rect.left) / rect.width : 0.5;
+    const relY = clientY !== undefined ? (clientY - rect.top) / rect.height : 0.5;
+
+    const newW = state.vb.w * factor;
+    const aspect = MAP_DATA.height / MAP_DATA.width;
+    const clampedW = Math.max(95, Math.min(MAP_DATA.width, newW));
+    const clampedH = clampedW * aspect;
+
+    const dx = (state.vb.w - clampedW) * relX;
+    const dy = (state.vb.h - clampedH) * relY;
+
+    state.vb = clampViewBox({
+      x: state.vb.x + dx,
+      y: state.vb.y + dy,
+      w: clampedW,
+      h: clampedH
+    });
+    applyViewBox();
+  }
+
+  function setupMapInteractions() {
+    // Rueda de ratón para zoom hacia el cursor
+    el.mapContainer.addEventListener('wheel', e => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 0.82 : 1.22;
+      zoomByFactor(factor, e.clientX, e.clientY);
+    }, { passive: false });
+
+    // Arrastrar para mover (pan)
+    el.mapContainer.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      if (
+        e.target.closest('.hud-island') ||
+        e.target.closest('.floating-prompt') ||
+        e.target.closest('.map-controls') ||
+        e.target.closest('.map-legend')
+      ) return;
+      state.isDragging = true;
+      state.dragMoved = false;
+      state.dragStart = {
+        x: e.clientX,
+        y: e.clientY,
+        vbX: state.vb.x,
+        vbY: state.vb.y
+      };
+      el.mapContainer.classList.add('dragging');
+    });
+
+    window.addEventListener('pointermove', e => {
+      if (!state.isDragging) return;
+      const dxPx = e.clientX - state.dragStart.x;
+      const dyPx = e.clientY - state.dragStart.y;
+      if (Math.abs(dxPx) > 5 || Math.abs(dyPx) > 5) {
+        state.dragMoved = true;
+      }
+      if (!state.dragMoved) return;
+
+      const rect = el.svg.getBoundingClientRect();
+      const scaleX = state.vb.w / rect.width;
+      const scaleY = state.vb.h / rect.height;
+
+      state.vb = clampViewBox({
+        x: state.dragStart.vbX - dxPx * scaleX,
+        y: state.dragStart.vbY - dyPx * scaleY,
+        w: state.vb.w,
+        h: state.vb.h
+      });
+      applyViewBox();
+    });
+
+    window.addEventListener('pointerup', () => {
+      if (!state.isDragging) return;
+      state.isDragging = false;
+      el.mapContainer.classList.remove('dragging');
+      // Restablecer dragMoved tras el ciclo de clic
+      setTimeout(() => { state.dragMoved = false; }, 30);
+    });
+
+    // Clic en país o microestado (delegación en el SVG)
+    el.svg.addEventListener('click', e => {
+      if (state.dragMoved) return;
+      const target = e.target.closest('[data-code]');
+      if (!target) return;
+      const clickedCode = target.dataset.code;
+      handleMapCountryClick(clickedCode, e);
+    });
+
+    // Botones de zoom
+    el.zoomIn.addEventListener('click', () => zoomByFactor(0.72));
+    el.zoomOut.addEventListener('click', () => zoomByFactor(1.38));
+    el.zoomReset.addEventListener('click', () => fitContinentView(state.continent));
+  }
+
+  // ==================== GESTIÓN DE PARTIDAS ====================
+  function getPoolForCurrentFilter() {
+    if (state.continent === 'Todos') return COUNTRIES.slice();
+    return COUNTRIES.filter(c => c.continent === state.continent);
+  }
+
+  function startRound(customCodes = null) {
+    clearInterval(state.timerId);
+    hideToast();
+    clearPingEffects();
+
+    let pool;
+    if (customCodes && customCodes.length > 0) {
+      pool = customCodes.map(code => COUNTRY_BY_CODE[code]).filter(Boolean);
+    } else {
+      pool = getPoolForCurrentFilter();
+      pool = shuffle(pool);
+      if (state.roundSize !== 'all') {
+        const limit = parseInt(state.roundSize, 10);
+        if (!Number.isNaN(limit) && limit < pool.length) {
+          pool = pool.slice(0, limit);
+        }
+      }
+    }
+
+    state.queue = shuffle(pool);
+    state.index = 0;
+    state.tries = 0;
+    state.hintLevel = 0;
+    state.revealed = false;
+    state.quizAnswered = false;
+    state.firstTryHits = 0;
+    state.totalCompleted = 0;
+    state.streak = 0;
+    state.bestStreakRound = 0;
+    state.missedCodes = [];
+    state.countryResults = {};
+    state.startTime = Date.now();
+
+    resetMapStyles();
+
+    if (state.mode === 'capital-quiz') {
+      el.mapView.classList.add('hidden');
+      el.quizView.classList.remove('hidden');
+      renderCurrentQuizQuestion();
+    } else {
+      el.quizView.classList.add('hidden');
+      el.mapView.classList.remove('hidden');
+      fitContinentView(customCodes ? 'Todos' : state.continent);
+      renderCurrentMapPrompt();
+    }
+
+    updateHud();
+    state.timerId = setInterval(updateTimerDisplay, 1000);
+    updateTimerDisplay();
+  }
+
+  function resetMapStyles() {
+    const activeSet = state.continent === 'Todos'
+      ? null
+      : new Set(COUNTRIES.filter(c => c.continent === state.continent).map(c => c.code));
+
+    COUNTRIES.forEach(c => {
+      const dim = activeSet && !activeSet.has(c.code);
+      const paths = svgPathsByCode[c.code] || [];
+      const micros = svgMicrosByCode[c.code] || [];
+      paths.forEach(p => {
+        p.setAttribute('class', dim ? 'country-path dimmed' : 'country-path');
+      });
+      micros.forEach(m => {
+        const base = m.dataset.hasPoly === '1' ? 'micro-marker has-poly' : 'micro-marker';
+        m.setAttribute('class', dim ? `${base} dimmed` : base);
+      });
+    });
+  }
+
+  function setCountryVisualState(code, stateClass) {
+    const paths = svgPathsByCode[code] || [];
+    const micros = svgMicrosByCode[code] || [];
+    const isGuessed = stateClass === 'state-first' || stateClass === 'state-second';
+    const atlasClass = isGuessed ? getAtlasColorClass(code) : null;
+
+    paths.forEach(p => {
+      p.classList.remove('state-first', 'state-second', 'state-miss', 'state-reveal', 'state-flash', ...ATLAS_COLOR_CLASSES);
+      if (stateClass) p.classList.add(stateClass);
+      if (atlasClass) p.classList.add(atlasClass);
+    });
+    micros.forEach(m => {
+      m.classList.remove('state-first', 'state-second', 'state-miss', 'state-reveal', 'state-flash', ...ATLAS_COLOR_CLASSES);
+      if (stateClass) m.classList.add(stateClass);
+      if (atlasClass) m.classList.add(atlasClass);
+    });
+  }
+
+  function flashWrongCountry(code) {
+    const paths = svgPathsByCode[code] || [];
+    const micros = svgMicrosByCode[code] || [];
+    paths.forEach(p => p.classList.add('state-flash'));
+    micros.forEach(m => m.classList.add('state-flash'));
+    setTimeout(() => {
+      paths.forEach(p => p.classList.remove('state-flash'));
+      micros.forEach(m => m.classList.remove('state-flash'));
+    }, 520);
+  }
+
+  function showPingEffect(code) {
+    clearPingEffects();
+    const pt = MAP_DATA.points[code];
+    if (!pt) return;
+    const W = MAP_DATA.width;
+    [-W, 0, W].forEach(offsetX => {
+      const ring = document.createElementNS(SVG_NS, 'circle');
+      ring.setAttribute('cx', pt.x + offsetX);
+      ring.setAttribute('cy', pt.y);
+      ring.setAttribute('r', '5');
+      ring.setAttribute('class', 'ping-ring');
+      el.layerEffects.appendChild(ring);
+    });
+  }
+
+  function clearPingEffects() {
+    el.layerEffects.querySelectorAll('.ping-ring').forEach(node => node.remove());
+  }
+
+  // Variantes orgánicas de mancha de tinta (path asimétrico + microgotas alrededor del origen 0,0)
+  const INK_BLOT_SHAPES = [
+    {
+      core: 'M0 -5.6C2.3 -5.8 4.4 -4.1 5.3 -1.8C6.2 0.6 5.2 3.3 3.1 4.8C1.2 6.1 -1.7 5.9 -3.8 4.6C-5.7 3.4 -6.3 0.7 -5.4 -1.6C-4.5 -4 -2.4 -5.4 0 -5.6Z',
+      drops: [
+        { cx: 6.9, cy: -3.2, r: 1.15 },
+        { cx: -6.4, cy: 3.9, r: 0.95 },
+        { cx: 2.8, cy: 7.1, r: 0.72 }
+      ]
+    },
+    {
+      core: 'M0.4 -5.9C2.9 -5.2 5.4 -3.6 5.8 -1.1C6.2 1.3 4.5 3.9 2.2 5.2C-0.2 6.5 -3.1 5.6 -4.7 3.7C-6.2 1.9 -6.1 -1 -4.6 -3.1C-3.2 -5.1 -1.7 -6.4 0.4 -5.9Z',
+      drops: [
+        { cx: -6.8, cy: -2.6, r: 1.05 },
+        { cx: 6.3, cy: 4.1, r: 0.88 },
+        { cx: -1.9, cy: -7.4, r: 0.68 }
+      ]
+    },
+    {
+      core: 'M-0.5 -5.4C1.8 -6.1 4.6 -4.7 5.7 -2.3C6.6 -0.2 5.6 2.8 3.6 4.5C1.5 6.3 -1.6 6.2 -3.7 4.8C-5.9 3.3 -6.4 0.3 -5.3 -2.1C-4.3 -4.2 -2.6 -4.8 -0.5 -5.4Z',
+      drops: [
+        { cx: 7.1, cy: 1.2, r: 1.1 },
+        { cx: -4.8, cy: -5.8, r: 0.85 },
+        { cx: -5.6, cy: 5.4, r: 0.65 }
+      ]
+    }
+  ];
+
+  function clientToSvgCoords(clientX, clientY) {
+    const ctm = el.svg.getScreenCTM();
+    if (ctm) {
+      const pt = el.svg.createSVGPoint();
+      pt.x = clientX;
+      pt.y = clientY;
+      const svgPt = pt.matrixTransform(ctm.inverse());
+      return { x: svgPt.x, y: svgPt.y };
+    }
+    const rect = el.svg.getBoundingClientRect();
+    return {
+      x: state.vb.x + ((clientX - rect.left) / rect.width) * state.vb.w,
+      y: state.vb.y + ((clientY - rect.top) / rect.height) * state.vb.h
+    };
+  }
+
+  function spawnInkBlot(clickEvent, tone, atlasClass = null) {
+    if (!clickEvent || !el.layerEffects) return;
+    const { x, y } = clientToSvgCoords(clickEvent.clientX, clickEvent.clientY);
+    const scale = (state.vb.w / MAP_DATA.width) * (0.92 + Math.random() * 0.22);
+    const rot = (Math.random() * 360).toFixed(1);
+    const shape = INK_BLOT_SHAPES[Math.floor(Math.random() * INK_BLOT_SHAPES.length)];
+
+    const g = document.createElementNS(SVG_NS, 'g');
+    g.setAttribute('class', atlasClass ? `ink-blot ink-${tone} ${atlasClass}` : `ink-blot ink-${tone}`);
+    g.setAttribute('aria-hidden', 'true');
+    g.setAttribute('transform', `translate(${x.toFixed(2)} ${y.toFixed(2)}) rotate(${rot}) scale(${scale.toFixed(4)})`);
+
+    const inner = document.createElementNS(SVG_NS, 'g');
+    inner.setAttribute('class', 'ink-blot-inner');
+
+    const core = document.createElementNS(SVG_NS, 'path');
+    core.setAttribute('class', 'ink-blot-core');
+    core.setAttribute('d', shape.core);
+    inner.appendChild(core);
+
+    shape.drops.forEach(d => {
+      const c = document.createElementNS(SVG_NS, 'circle');
+      c.setAttribute('class', 'ink-blot-drop');
+      c.setAttribute('cx', d.cx);
+      c.setAttribute('cy', d.cy);
+      c.setAttribute('r', d.r);
+      inner.appendChild(c);
+    });
+
+    g.appendChild(inner);
+    el.layerEffects.appendChild(g);
+
+    let removed = false;
+    const cleanup = () => {
+      if (removed) return;
+      removed = true;
+      g.remove();
+    };
+    inner.addEventListener('animationend', cleanup, { once: true });
+    setTimeout(cleanup, 1100);
+  }
+
+  // ==================== LÓGICA DE MODOS EN MAPA ====================
+  function getCurrentCountry() {
+    return state.queue[state.index] || null;
+  }
+
+  function renderCurrentMapPrompt() {
+    const country = getCurrentCountry();
+    if (!country) {
+      finishRound();
+      return;
+    }
+
+    state.tries = 0;
+    state.hintLevel = 0;
+    state.revealed = false;
+    clearPingEffects();
+    el.promptHint.classList.add('hidden');
+    el.promptHint.textContent = '';
+    const skipLabel = el.btnSkip.querySelector('span');
+    if (skipLabel) skipLabel.textContent = 'Ver país';
+
+    if (state.mode === 'flag-map') {
+      el.promptFlagBox.classList.remove('hidden');
+      setFlagVisual(el.promptFlagImg, el.promptFlagEmoji, country.code);
+      el.promptKicker.textContent = 'BANDERA · ENCUENTRA EL PAÍS';
+      el.promptTitle.textContent = '¿Dónde está este país?';
+    } else if (state.mode === 'capital-map') {
+      el.promptFlagBox.classList.add('hidden');
+      el.promptKicker.textContent = 'CAPITAL · ENCUENTRA EL PAÍS';
+      el.promptTitle.textContent = country.capital;
+    }
+
+    updateTriesIndicator();
+  }
+
+  function updateTriesIndicator() {
+    if (!el.hudTries) return;
+    const dots = el.hudTries.querySelectorAll('.try-dot');
+    const remaining = state.revealed ? 0 : Math.max(0, MAX_TRIES - state.tries);
+    dots.forEach((dot, idx) => {
+      const isSpent = idx >= remaining;
+      dot.classList.toggle('spent', isSpent);
+    });
+    el.hudTries.setAttribute('aria-label', `${remaining} de ${MAX_TRIES} intentos restantes`);
+  }
+
+  function handleMapCountryClick(clickedCode, clickEvent) {
+    const target = getCurrentCountry();
+    if (!target) return;
+
+    // Si estaba revelado tras fallar/rendirse, solo avanza al hacer clic en el país correcto
+    if (state.revealed) {
+      spawnInkBlot(clickEvent, 'neutral');
+      if (clickedCode === target.code) {
+        clearPingEffects();
+        setCountryVisualState(target.code, 'state-miss');
+        completeCurrentMapCountry(false, 'miss');
+      } else {
+        const wrong = COUNTRY_BY_CODE[clickedCode];
+        showToast(`Haz clic en ${target.name} (resaltado en azul) · Eso es ${wrong ? wrong.name : clickedCode}`, 'info');
+      }
+      return;
+    }
+
+    // Comprobar acierto
+    if (clickedCode === target.code) {
+      const isFirstTry = state.tries === 0;
+      const resultType = isFirstTry ? 'first' : 'second';
+      spawnInkBlot(clickEvent, 'atlas', getAtlasColorClass(target.code));
+      setCountryVisualState(target.code, isFirstTry ? 'state-first' : 'state-second');
+
+      const msg = isFirstTry
+        ? `✓ ¡Correcto! ${target.name} — ${target.capital}`
+        : `✓ ${target.name} (${target.capital})`;
+      showToast(msg, isFirstTry ? 'success' : 'warn');
+
+      completeCurrentMapCountry(isFirstTry, resultType);
+      return;
+    }
+
+    // Fallo
+    spawnInkBlot(clickEvent, 'miss');
+    state.tries++;
+    state.streak = 0;
+    flashWrongCountry(clickedCode);
+
+    const wrong = COUNTRY_BY_CODE[clickedCode];
+    const wrongLabel = wrong ? `${wrong.name} (${wrong.capital})` : clickedCode;
+
+    if (state.tries >= MAX_TRIES) {
+      revealTargetCountry(`✕ Era ${target.name} (${target.capital}) · Haz clic en él para continuar`);
+    } else {
+      const left = MAX_TRIES - state.tries;
+      showToast(`✕ Eso es ${wrongLabel} · Te ${left === 1 ? 'queda 1 intento' : 'quedan ' + left + ' intentos'}`, 'error');
+      updateTriesIndicator();
+      updateHud();
+    }
+  }
+
+  function revealTargetCountry(toastMsg) {
+    const target = getCurrentCountry();
+    if (!target) return;
+    state.revealed = true;
+    state.streak = 0;
+    setCountryVisualState(target.code, 'state-reveal');
+    showPingEffect(target.code);
+    focusCountryOnMap(target.code);
+
+    el.promptTitle.textContent = `${target.name} — ${target.capital}`;
+    el.promptFlagBox.classList.remove('hidden');
+    setFlagVisual(el.promptFlagImg, el.promptFlagEmoji, target.code);
+    const skipLabel = el.btnSkip.querySelector('span');
+    if (skipLabel) skipLabel.textContent = 'Siguiente';
+
+    showToast(toastMsg || `${target.name} (${target.capital}) — Haz clic en el país resaltado`, 'info', 4500);
+    updateTriesIndicator();
+    updateHud();
+  }
+
+  function completeCurrentMapCountry(firstTry, resultType) {
+    const target = getCurrentCountry();
+    state.totalCompleted++;
+    state.countryResults[target.code] = resultType;
+
+    if (firstTry) {
+      state.firstTryHits++;
+      state.streak++;
+      if (state.streak > state.bestStreakRound) state.bestStreakRound = state.streak;
+    } else {
+      state.streak = 0;
+      if (!state.missedCodes.includes(target.code)) {
+        state.missedCodes.push(target.code);
+      }
+    }
+
+    recordCountryOutcome(target.code, firstTry);
+    state.index++;
+    updateHud();
+
+    if (state.index >= state.queue.length) {
+      setTimeout(finishRound, 650);
+    } else {
+      renderCurrentMapPrompt();
+    }
+  }
+
+  function handleHintClick() {
+    const target = getCurrentCountry();
+    if (!target || state.revealed) return;
+    state.hintLevel++;
+
+    if (state.mode === 'flag-map') {
+      if (state.hintLevel === 1) {
+        el.promptHint.textContent = `Pista · Continente: ${target.continent} · Capital: ${target.capital}`;
+      } else {
+        el.promptHint.textContent = `Pista · Continente: ${target.continent} · Empieza por "${target.name[0]}" (${target.capital})`;
+      }
+    } else if (state.mode === 'capital-map') {
+      if (state.hintLevel === 1) {
+        el.promptFlagBox.classList.remove('hidden');
+        setFlagVisual(el.promptFlagImg, el.promptFlagEmoji, target.code);
+        el.promptHint.textContent = `Pista · Continente: ${target.continent} (bandera revelada)`;
+      } else {
+        el.promptHint.textContent = `Pista · Continente: ${target.continent} · País empieza por "${target.name[0]}"`;
+      }
+    }
+    el.promptHint.classList.remove('hidden');
+  }
+
+  function handleSkipClick() {
+    const target = getCurrentCountry();
+    if (!target) return;
+
+    if (state.revealed) {
+      // Avanzar directamente
+      clearPingEffects();
+      setCountryVisualState(target.code, 'state-miss');
+      completeCurrentMapCountry(false, 'miss');
+    } else {
+      revealTargetCountry();
+    }
+  }
+
+  // ==================== LÓGICA DEL MODO QUIZ (4 OPCIONES) ====================
+  function renderCurrentQuizQuestion() {
+    const target = getCurrentCountry();
+    if (!target) {
+      finishRound();
+      return;
+    }
+
+    state.quizAnswered = false;
+    el.quizFeedback.classList.add('hidden');
+    el.quizFeedback.classList.remove('is-correct', 'is-wrong');
+    el.quizOptions.innerHTML = '';
+    el.quizContinentBadge.textContent = target.continent;
+
+    if (state.quizDir === 'country-to-capital') {
+      el.quizFlagWrap.classList.remove('hidden');
+      setFlagVisual(el.quizFlagImg, el.quizFlagEmoji, target.code);
+      el.quizKicker.textContent = '¿CUÁL ES LA CAPITAL DE...';
+      el.quizQuestion.textContent = target.name;
+    } else {
+      el.quizFlagWrap.classList.add('hidden');
+      el.quizKicker.textContent = '¿DE QUÉ PAÍS ES ESTA CAPITAL?';
+      el.quizQuestion.textContent = target.capital;
+    }
+
+    // Elegir 3 distractores inteligentes (priorizando el mismo continente)
+    const sameCont = COUNTRIES.filter(c => c.code !== target.code && c.continent === target.continent);
+    const otherCont = COUNTRIES.filter(c => c.code !== target.code && c.continent !== target.continent);
+    const distractors = shuffle(sameCont).slice(0, 3);
+    if (distractors.length < 3) {
+      distractors.push(...shuffle(otherCont).slice(0, 3 - distractors.length));
+    }
+
+    const options = shuffle([target, ...distractors]);
+
+    options.forEach((opt, i) => {
+      const btn = document.createElement('button');
+      btn.className = 'quiz-option';
+      btn.dataset.code = opt.code;
+      const label = state.quizDir === 'country-to-capital' ? opt.capital : opt.name;
+      btn.innerHTML = `<span class="opt-key">${i + 1}</span><span>${label}</span>`;
+      btn.addEventListener('click', () => handleQuizAnswer(opt.code, btn));
+      el.quizOptions.appendChild(btn);
+    });
+  }
+
+  function handleQuizAnswer(chosenCode, clickedBtn) {
+    if (state.quizAnswered) return;
+    const target = getCurrentCountry();
+    if (!target) return;
+
+    state.quizAnswered = true;
+    state.totalCompleted++;
+
+    const isCorrect = chosenCode === target.code;
+    const allBtns = el.quizOptions.querySelectorAll('.quiz-option');
+    allBtns.forEach(b => {
+      b.disabled = true;
+      if (b.dataset.code === target.code) {
+        b.classList.add('correct');
+      }
+    });
+
+    if (isCorrect) {
+      state.firstTryHits++;
+      state.streak++;
+      if (state.streak > state.bestStreakRound) state.bestStreakRound = state.streak;
+      el.quizFeedbackText.textContent = `✓ ¡Correcto! La capital de ${target.name} es ${target.capital}.`;
+    } else {
+      clickedBtn.classList.add('wrong');
+      state.streak = 0;
+      if (!state.missedCodes.includes(target.code)) {
+        state.missedCodes.push(target.code);
+      }
+      el.quizFeedbackText.textContent = `✕ Incorrecto. La respuesta correcta es ${
+        state.quizDir === 'country-to-capital' ? target.capital : target.name
+      } (${target.name} — ${target.capital}).`;
+    }
+
+    // Mostrar bandera si estábamos en capital -> país
+    if (state.quizDir === 'capital-to-country') {
+      el.quizFlagWrap.classList.remove('hidden');
+      setFlagVisual(el.quizFlagImg, el.quizFlagEmoji, target.code);
+    }
+
+    recordCountryOutcome(target.code, isCorrect);
+    el.quizFeedback.classList.toggle('is-correct', isCorrect);
+    el.quizFeedback.classList.toggle('is-wrong', !isCorrect);
+    el.quizFeedback.classList.remove('hidden');
+    el.quizNextBtn.textContent = state.index + 1 >= state.queue.length ? 'Ver resumen →' : 'Siguiente →';
+    updateHud();
+  }
+
+  function nextQuizQuestion() {
+    if (!state.quizAnswered) return;
+    state.index++;
+    if (state.index >= state.queue.length) {
+      finishRound();
+    } else {
+      renderCurrentQuizQuestion();
+      updateHud();
+    }
+  }
+
+  // ==================== HUD, TOASTS Y RESUMEN ====================
+  function updateHud() {
+    const total = state.queue.length;
+    const done = state.totalCompleted;
+    const acc = done === 0 ? 100 : Math.round((state.firstTryHits / done) * 100);
+    const pct = total === 0 ? 0 : Math.min(100, Math.round((done / total) * 100));
+
+    el.hudProgress.textContent = `${done} / ${total}`;
+    el.hudStreak.textContent = String(state.streak);
+    el.hudAccuracy.textContent = `${acc}%`;
+    if (el.hudProgressFill) el.hudProgressFill.style.width = `${pct}%`;
+
+    el.quizProgress.textContent = `${done} / ${total}`;
+    el.quizStreak.textContent = String(state.streak);
+    el.quizAccuracy.textContent = `${acc}%`;
+    if (el.quizProgressFill) el.quizProgressFill.style.width = `${pct}%`;
+  }
+
+  function updateTimerDisplay() {
+    const sec = Math.floor((Date.now() - state.startTime) / 1000);
+    const formatted = formatTime(sec);
+    el.hudTimer.textContent = formatted;
+    el.quizTimer.textContent = formatted;
+  }
+
+  function showToast(msg, type = 'info', duration = 2200) {
+    clearTimeout(state.toastTimer);
+    el.mapToast.textContent = msg;
+    el.mapToast.className = 'map-toast hidden';
+    void el.mapToast.offsetWidth;
+    el.mapToast.className = `map-toast toast-${type}`;
+    state.toastTimer = setTimeout(hideToast, duration);
+  }
+
+  function hideToast() {
+    clearTimeout(state.toastTimer);
+    el.mapToast.classList.add('hidden');
+  }
+
+  function finishRound() {
+    clearInterval(state.timerId);
+    const total = state.queue.length;
+    const elapsedSec = Math.floor((Date.now() - state.startTime) / 1000);
+    const accuracy = total === 0 ? 0 : Math.round((state.firstTryHits / total) * 100);
+
+    recordRoundSummary(accuracy, elapsedSec);
+
+    el.sumAccuracy.textContent = `${accuracy}%`;
+    el.sumScore.textContent = `${state.firstTryHits} / ${total}`;
+    el.sumStreak.textContent = String(state.bestStreakRound);
+    el.sumTime.textContent = formatTime(elapsedSec);
+
+    el.sumMissedList.innerHTML = '';
+    if (state.missedCodes.length > 0) {
+      el.sumMissedSection.classList.remove('hidden');
+      el.btnPracticeMissed.classList.remove('hidden');
+      el.sumMissedCount.textContent = state.missedCodes.length;
+      state.missedCodes.forEach(code => {
+        const c = COUNTRY_BY_CODE[code];
+        if (!c) return;
+        const chip = document.createElement('span');
+        chip.className = 'missed-chip';
+        chip.innerHTML = `<img src="${window.getFlagUrl(c.code)}" alt="" onerror="this.style.display='none'" /> ${c.name} (${c.capital})`;
+        el.sumMissedList.appendChild(chip);
+      });
+    } else {
+      el.sumMissedSection.classList.add('hidden');
+      el.btnPracticeMissed.classList.add('hidden');
+    }
+
+    el.summaryModal.classList.remove('hidden');
+  }
+
+  // ==================== MODAL DE ESTADÍSTICAS ====================
+  const MODE_LABELS = {
+    'flag-map': 'Banderas en Mapa',
+    'capital-map': 'Capitales en Mapa',
+    'capital-quiz': 'Quiz Capitales'
+  };
+
+  function openStatsModal() {
+    const stats = loadStats();
+    el.stGames.textContent = stats.gamesPlayed || 0;
+    el.stBestStreak.textContent = String(stats.bestStreak || 0);
+    el.stTotalCorrect.textContent = stats.totalFirstHits || 0;
+    el.stMastered.textContent = `${(stats.mastered || []).length} / ${COUNTRIES.length}`;
+
+    // Récords por modo/continente
+    el.stRecordsTable.innerHTML = '';
+    const recordEntries = Object.entries(stats.records || {});
+    if (recordEntries.length === 0) {
+      el.stRecordsTable.innerHTML = '<p style="font-size:0.85rem;color:var(--ink-muted)">Aún no has completado ninguna partida. ¡Empieza a jugar para guardar récords!</p>';
+    } else {
+      recordEntries.forEach(([key, rec]) => {
+        const [m, cont] = key.split('|');
+        const div = document.createElement('div');
+        div.className = 'record-item';
+        div.innerHTML = `
+          <strong>${MODE_LABELS[m] || m} · ${cont}</strong>
+          <span>Mejor precisión: ${rec.bestAccuracy}% · Racha: ${rec.bestStreak}${rec.bestTime !== null ? ' · ' + formatTime(rec.bestTime) : ''}</span>
+        `;
+        el.stRecordsTable.appendChild(div);
+      });
+    }
+
+    // Países más fallados
+    el.stHardestList.innerHTML = '';
+    const hardest = Object.entries(stats.misses || {})
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 15);
+
+    if (hardest.length === 0) {
+      el.stHardestList.innerHTML = '<p style="font-size:0.85rem;color:var(--ink-muted)">¡Sin fallos registrados todavía!</p>';
+      el.btnPracticeHardest.classList.add('hidden');
+    } else {
+      el.btnPracticeHardest.classList.remove('hidden');
+      hardest.forEach(([code, count]) => {
+        const c = COUNTRY_BY_CODE[code];
+        if (!c) return;
+        const chip = document.createElement('span');
+        chip.className = 'missed-chip';
+        chip.innerHTML = `<img src="${window.getFlagUrl(c.code)}" alt="" onerror="this.style.display='none'" /> ${c.name} (${c.capital}) · <strong>${count}×</strong>`;
+        el.stHardestList.appendChild(chip);
+      });
+    }
+
+    el.statsModal.classList.remove('hidden');
+  }
+
+  // ==================== EVENTOS UI ====================
+  function bindEvents() {
+    // Cambio de modo
+    el.modeTabs.forEach(tab => {
+      tab.addEventListener('click', () => {
+        const newMode = tab.dataset.mode;
+        if (newMode === state.mode) return;
+        state.mode = newMode;
+        el.modeTabs.forEach(t => {
+          const active = t.dataset.mode === newMode;
+          t.classList.toggle('active', active);
+          t.setAttribute('aria-selected', String(active));
+        });
+        startRound();
+      });
+    });
+
+    // Filtro de continente
+    el.continentPills.forEach(pill => {
+      pill.addEventListener('click', () => {
+        const cont = pill.dataset.continent;
+        if (cont === state.continent) return;
+        state.continent = cont;
+        el.continentPills.forEach(p => p.classList.toggle('active', p.dataset.continent === cont));
+        startRound();
+      });
+    });
+
+    // Longitud de ronda
+    el.roundSize.addEventListener('change', () => {
+      state.roundSize = el.roundSize.value;
+      startRound();
+    });
+
+    el.btnRestart.addEventListener('click', () => startRound());
+
+    // Dirección del quiz
+    el.dirBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        const dir = btn.dataset.dir;
+        if (dir === state.quizDir) return;
+        state.quizDir = dir;
+        el.dirBtns.forEach(b => b.classList.toggle('active', b.dataset.dir === dir));
+        startRound();
+      });
+    });
+
+    // Botones de pista / saltar en mapa
+    el.btnHint.addEventListener('click', handleHintClick);
+    el.btnSkip.addEventListener('click', handleSkipClick);
+
+    // Quiz siguiente
+    el.quizNextBtn.addEventListener('click', nextQuizQuestion);
+
+    // Atajos de teclado para el Quiz (1-4 y Enter)
+    window.addEventListener('keydown', e => {
+      if (state.mode !== 'capital-quiz') return;
+      if (!el.summaryModal.classList.contains('hidden') || !el.statsModal.classList.contains('hidden')) return;
+
+      if (!state.quizAnswered && ['1', '2', '3', '4'].includes(e.key)) {
+        const idx = parseInt(e.key, 10) - 1;
+        const btns = el.quizOptions.querySelectorAll('.quiz-option');
+        if (btns[idx]) btns[idx].click();
+      } else if (state.quizAnswered && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        nextQuizQuestion();
+      }
+    });
+
+    // Modales
+    document.querySelectorAll('[data-close]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.getElementById(btn.dataset.close).classList.add('hidden');
+      });
+    });
+
+    [el.summaryModal, el.statsModal].forEach(backdrop => {
+      backdrop.addEventListener('click', e => {
+        if (e.target === backdrop) backdrop.classList.add('hidden');
+      });
+    });
+
+    el.btnPlayAgain.addEventListener('click', () => {
+      el.summaryModal.classList.add('hidden');
+      startRound();
+    });
+
+    el.btnPracticeMissed.addEventListener('click', () => {
+      el.summaryModal.classList.add('hidden');
+      startRound(state.missedCodes.slice());
+    });
+
+    el.btnStats.addEventListener('click', openStatsModal);
+
+    el.btnPracticeHardest.addEventListener('click', () => {
+      const stats = loadStats();
+      const codes = Object.entries(stats.misses || {})
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 15)
+        .map(([code]) => code);
+      el.statsModal.classList.add('hidden');
+      if (codes.length > 0) startRound(codes);
+    });
+
+    el.btnResetStats.addEventListener('click', () => {
+      if (confirm('¿Seguro que quieres borrar todas tus estadísticas y récords guardados?')) {
+        localStorage.removeItem(STORAGE_KEY);
+        openStatsModal();
+      }
+    });
+
+    // Tema claro / oscuro
+    el.btnTheme.addEventListener('click', () => {
+      const current = document.documentElement.getAttribute('data-theme');
+      applyTheme(current === 'dark' ? 'light' : 'dark');
+    });
+  }
+
+  // ==================== ARRANQUE ====================
+  initTheme();
+  buildMap();
+  bindEvents();
+  startRound();
+})();

@@ -1,0 +1,2044 @@
+/* =========================================================
+   GeoAtlas — Cartografía Editorial Suiza + Tactilidad NYT Games
+   ========================================================= */
+
+:root {
+  --font-serif: 'Newsreader', Georgia, 'Times New Roman', serif;
+  --font-sans: 'DM Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Tema Claro — Atlas de Papel y Tinta */
+  --paper: #FBF8F1;
+  --paper-alt: #F2EDE2;
+  --paper-raised: #FFFFFF;
+  --ink: #181715;
+  --ink-muted: #615D54;
+  --ink-faint: #9B9588;
+  --border-ink: #181715;
+  --border-hair: #D9D2C3;
+  --shadow-hard: #181715;
+
+  /* Acento bermellón cartográfico */
+  --accent: #C44536;
+  --accent-hover: #A8372A;
+  --accent-soft: #F6E4E1;
+  --accent-ink: #FBF8F1;
+
+  /* Mapa grabado estilo atlas */
+  --ocean-bg: #B4C6CF;
+  --ocean-center: #BDD0D8;
+  --ocean-edge: #A6B9C3;
+  --ocean-grid: rgba(58, 51, 42, 0.065);
+  --coastal-halo: #DCE9EF;
+  --coastal-halo-outer: #C9DCE5;
+  --coastal-halo-opacity: 0.84;
+  --land-fill: #F0E2C4;
+  --land-decor: #E4D7BA;
+  --coast-stroke: #3A3126;
+  --border-stroke: rgba(56, 47, 36, 0.74);
+  --lake-fill: #B7CAD4;
+  --lake-stroke: rgba(68, 58, 46, 0.54);
+  --relief-opacity: 0.48;
+  --land-stroke: #4F473C;
+  --land-hover: #E6C36B;
+  --land-hover-stroke: #262019;
+  --micro-ring-stroke: rgba(58, 49, 38, 0.78);
+  --micro-ring-sheen: rgba(255, 250, 238, 0.62);
+  --micro-hover-fill: rgba(230, 195, 107, 0.24);
+
+  /* Estados sobrios */
+  --state-first: #2D7A5E;
+  --state-first-stroke: #1A4E3B;
+  --state-second: #C88A2B;
+  --state-second-stroke: #865812;
+  --state-miss: #B84239;
+  --state-miss-stroke: #7A241E;
+  --state-reveal: #2B5B9E;
+  --state-flash: #D9655A;
+
+  /* Paleta política de atlas editorial pintado a mano (10 tonos — Modo Claro) */
+  --atlas-0: #8AB19A;
+  --atlas-0-stroke: #4D725C;
+  --atlas-1: #D4968E;
+  --atlas-1-stroke: #8E524B;
+  --atlas-2: #DFBE76;
+  --atlas-2-stroke: #94742E;
+  --atlas-3: #8BA9BE;
+  --atlas-3-stroke: #4C6C82;
+  --atlas-4: #A89CB8;
+  --atlas-4-stroke: #665A78;
+  --atlas-5: #D7A07B;
+  --atlas-5-stroke: #8F5C3B;
+  --atlas-6: #ABB57E;
+  --atlas-6-stroke: #6A7441;
+  --atlas-7: #82B4B0;
+  --atlas-7-stroke: #43736F;
+  --atlas-8: #D2B48C;
+  --atlas-8-stroke: #896C47;
+  --atlas-9: #BC96A6;
+  --atlas-9-stroke: #785263;
+
+  /* Tramado grabado para países fallados / revelados */
+  --miss-hatch-bg: #E7B7B0;
+  --miss-hatch-line: rgba(142, 39, 32, 0.56);
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+
+  /* Tinta neutra para manchas de país revelado */
+  --ink-blot-neutral: #2E261E;
+
+  /* Cursores cartográficos inline: pluma de ave / cálamo (32×32, hotspot punta 2 30) */
+  --cursor-map-pan: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cg fill='none' stroke='%23FBF8F1' stroke-opacity='0.9' stroke-width='2.8' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M9.2 22.8C9.6 16.4 14 9.6 20.5 5.6L19.8 8.3L22.8 4.4C25.2 3.3 27.6 2.8 29.4 2.6C28.8 7.5 25.6 13.8 20.6 18.2L18.4 17.5L19.4 19.3C16.2 21.8 12.8 23.1 9.2 22.8Z'/%3E%3Cpath d='M2 30L5.8 23.6L9.4 22.6L8.4 26.2Z'/%3E%3C/g%3E%3Cpath d='M9.2 22.8C9.6 16.4 14 9.6 20.5 5.6L19.8 8.3L22.8 4.4C25.2 3.3 27.6 2.8 29.4 2.6C28.8 7.5 25.6 13.8 20.6 18.2L18.4 17.5L19.4 19.3C16.2 21.8 12.8 23.1 9.2 22.8Z' fill='%23FBF8F1' stroke='%23181715' stroke-width='1.3' stroke-linejoin='round'/%3E%3Cpath d='M27.2 4.8C21.5 10.2 15.2 16.5 8.8 23.2' fill='none' stroke='%23181715' stroke-width='1.2' stroke-linecap='round'/%3E%3Cpath d='M16 11.8L14.5 16.2M22.2 11L18.2 13.1' fill='none' stroke='%23181715' stroke-opacity='0.38' stroke-width='0.85' stroke-linecap='round'/%3E%3Cpath d='M2 30L5.8 23.6L9.4 22.6L8.4 26.2Z' fill='%23E7DCC4' stroke='%23181715' stroke-width='1.25' stroke-linejoin='round'/%3E%3Cpath d='M2.3 29.7L6.5 25.5' stroke='%23181715' stroke-width='1.05' stroke-linecap='round'/%3E%3C/svg%3E") 2 30, crosshair;
+  --cursor-map-aim: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cg fill='none' stroke='%23FBF8F1' stroke-opacity='0.92' stroke-width='2.8' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M9.2 22.8C9.6 16.4 14 9.6 20.5 5.6L19.8 8.3L22.8 4.4C25.2 3.3 27.6 2.8 29.4 2.6C28.8 7.5 25.6 13.8 20.6 18.2L18.4 17.5L19.4 19.3C16.2 21.8 12.8 23.1 9.2 22.8Z'/%3E%3Cpath d='M2 30L5.8 23.6L9.4 22.6L8.4 26.2Z'/%3E%3C/g%3E%3Cpath d='M9.2 22.8C9.6 16.4 14 9.6 20.5 5.6L19.8 8.3L22.8 4.4C25.2 3.3 27.6 2.8 29.4 2.6C28.8 7.5 25.6 13.8 20.6 18.2L18.4 17.5L19.4 19.3C16.2 21.8 12.8 23.1 9.2 22.8Z' fill='%23FBF8F1' stroke='%23181715' stroke-width='1.3' stroke-linejoin='round'/%3E%3Cpath d='M27.2 4.8C21.5 10.2 15.2 16.5 8.8 23.2' fill='none' stroke='%23181715' stroke-width='1.2' stroke-linecap='round'/%3E%3Cpath d='M16 11.8L14.5 16.2M22.2 11L18.2 13.1' fill='none' stroke='%23181715' stroke-opacity='0.38' stroke-width='0.85' stroke-linecap='round'/%3E%3Cpath d='M2 30L5.8 23.6L9.4 22.6L8.4 26.2Z' fill='%23E7DCC4' stroke='%23181715' stroke-width='1.25' stroke-linejoin='round'/%3E%3Cpath d='M2.3 29.7L6.5 25.5' stroke='%23181715' stroke-width='1.05' stroke-linecap='round'/%3E%3Ccircle cx='3.2' cy='28.8' r='2.9' fill='%23FBF8F1' fill-opacity='0.92'/%3E%3Ccircle cx='3.2' cy='28.8' r='2.15' fill='%23C44536'/%3E%3Ccircle cx='2.6' cy='28.2' r='0.62' fill='%23FBF8F1' fill-opacity='0.88'/%3E%3C/svg%3E") 2 30, crosshair;
+}
+
+[data-theme="dark"] {
+  /* Tema Oscuro — Atlas Nocturno Latón y Pizarra */
+  --paper: #1B1A18;
+  --paper-alt: #252320;
+  --paper-raised: #2F2C28;
+  --ink: #EFECE4;
+  --ink-muted: #9E988C;
+  --ink-faint: #575249;
+  --border-ink: #47433B;
+  --border-hair: #2E2B26;
+  --shadow-hard: #090908;
+
+  /* Acento latón cepillado */
+  --accent: #D4A359;
+  --accent-hover: #E3B873;
+  --accent-soft: rgba(212, 163, 89, 0.14);
+  --accent-ink: #161411;
+
+  /* Mapa nocturno */
+  --ocean-bg: #12171B;
+  --ocean-center: #171E23;
+  --ocean-edge: #0D1114;
+  --ocean-grid: rgba(239, 236, 228, 0.045);
+  --coastal-halo: #23343F;
+  --coastal-halo-outer: #1A262E;
+  --coastal-halo-opacity: 0.78;
+  --land-fill: #272B2E;
+  --land-decor: #1F2326;
+  --coast-stroke: #7A838A;
+  --border-stroke: rgba(176, 186, 194, 0.50);
+  --lake-fill: #151D22;
+  --lake-stroke: rgba(122, 134, 144, 0.58);
+  --relief-opacity: 0.24;
+  --land-stroke: #565D63;
+  --land-hover: #D4A359;
+  --land-hover-stroke: #EFECE4;
+  --micro-ring-stroke: rgba(212, 163, 89, 0.68);
+  --micro-ring-sheen: rgba(13, 17, 20, 0.62);
+  --micro-hover-fill: rgba(212, 163, 89, 0.22);
+
+  /* Estados nocturnos */
+  --state-first: #3E9B78;
+  --state-first-stroke: #1C543E;
+  --state-second: #D69A3A;
+  --state-second-stroke: #855A16;
+  --state-miss: #C95248;
+  --state-miss-stroke: #78251F;
+  --state-reveal: #6B9CE8;
+  --state-flash: #E06E63;
+
+  /* Paleta política de atlas editorial nocturno (10 tonos — Modo Oscuro) */
+  --atlas-0: #46735C;
+  --atlas-0-stroke: #86BA9E;
+  --atlas-1: #8A4E4A;
+  --atlas-1-stroke: #D1918B;
+  --atlas-2: #8C7038;
+  --atlas-2-stroke: #D4B570;
+  --atlas-3: #45677E;
+  --atlas-3-stroke: #84ABC4;
+  --atlas-4: #65597A;
+  --atlas-4-stroke: #A99CC2;
+  --atlas-5: #8E5B3E;
+  --atlas-5-stroke: #D29978;
+  --atlas-6: #636E3F;
+  --atlas-6-stroke: #A5B278;
+  --atlas-7: #3E726E;
+  --atlas-7-stroke: #7CB5B0;
+  --atlas-8: #7D6849;
+  --atlas-8-stroke: #C4AA84;
+  --atlas-9: #7A5265;
+  --atlas-9-stroke: #BE93A7;
+
+  /* Tramado grabado nocturno para países fallados / revelados */
+  --miss-hatch-bg: #4A2725;
+  --miss-hatch-line: rgba(224, 112, 102, 0.56);
+
+  /* Tinta neutra nocturna */
+  --ink-blot-neutral: #C9BFB0;
+
+  /* Cursores cartográficos nocturnos: pluma marfil y latón con halo pizarra (32×32, hotspot 2 30) */
+  --cursor-map-pan: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cg fill='none' stroke='%2312171B' stroke-opacity='0.92' stroke-width='3' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M9.2 22.8C9.6 16.4 14 9.6 20.5 5.6L19.8 8.3L22.8 4.4C25.2 3.3 27.6 2.8 29.4 2.6C28.8 7.5 25.6 13.8 20.6 18.2L18.4 17.5L19.4 19.3C16.2 21.8 12.8 23.1 9.2 22.8Z'/%3E%3Cpath d='M2 30L5.8 23.6L9.4 22.6L8.4 26.2Z'/%3E%3C/g%3E%3Cpath d='M9.2 22.8C9.6 16.4 14 9.6 20.5 5.6L19.8 8.3L22.8 4.4C25.2 3.3 27.6 2.8 29.4 2.6C28.8 7.5 25.6 13.8 20.6 18.2L18.4 17.5L19.4 19.3C16.2 21.8 12.8 23.1 9.2 22.8Z' fill='%23EFECE4' stroke='%2312171B' stroke-width='1.15' stroke-linejoin='round'/%3E%3Cpath d='M27.2 4.8C21.5 10.2 15.2 16.5 8.8 23.2' fill='none' stroke='%238A6A34' stroke-width='1.2' stroke-linecap='round'/%3E%3Cpath d='M16 11.8L14.5 16.2M22.2 11L18.2 13.1' fill='none' stroke='%23574832' stroke-opacity='0.45' stroke-width='0.85' stroke-linecap='round'/%3E%3Cpath d='M2 30L5.8 23.6L9.4 22.6L8.4 26.2Z' fill='%23D4A359' stroke='%2312171B' stroke-width='1.15' stroke-linejoin='round'/%3E%3Cpath d='M2.3 29.7L6.5 25.5' stroke='%2312171B' stroke-width='1' stroke-linecap='round'/%3E%3C/svg%3E") 2 30, crosshair;
+  --cursor-map-aim: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cg fill='none' stroke='%2312171B' stroke-opacity='0.94' stroke-width='3' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M9.2 22.8C9.6 16.4 14 9.6 20.5 5.6L19.8 8.3L22.8 4.4C25.2 3.3 27.6 2.8 29.4 2.6C28.8 7.5 25.6 13.8 20.6 18.2L18.4 17.5L19.4 19.3C16.2 21.8 12.8 23.1 9.2 22.8Z'/%3E%3Cpath d='M2 30L5.8 23.6L9.4 22.6L8.4 26.2Z'/%3E%3C/g%3E%3Cpath d='M9.2 22.8C9.6 16.4 14 9.6 20.5 5.6L19.8 8.3L22.8 4.4C25.2 3.3 27.6 2.8 29.4 2.6C28.8 7.5 25.6 13.8 20.6 18.2L18.4 17.5L19.4 19.3C16.2 21.8 12.8 23.1 9.2 22.8Z' fill='%23EFECE4' stroke='%2312171B' stroke-width='1.15' stroke-linejoin='round'/%3E%3Cpath d='M27.2 4.8C21.5 10.2 15.2 16.5 8.8 23.2' fill='none' stroke='%238A6A34' stroke-width='1.2' stroke-linecap='round'/%3E%3Cpath d='M16 11.8L14.5 16.2M22.2 11L18.2 13.1' fill='none' stroke='%23574832' stroke-opacity='0.45' stroke-width='0.85' stroke-linecap='round'/%3E%3Cpath d='M2 30L5.8 23.6L9.4 22.6L8.4 26.2Z' fill='%23D4A359' stroke='%2312171B' stroke-width='1.15' stroke-linejoin='round'/%3E%3Cpath d='M2.3 29.7L6.5 25.5' stroke='%2312171B' stroke-width='1' stroke-linecap='round'/%3E%3Ccircle cx='3.2' cy='28.8' r='2.95' fill='%2312171B' fill-opacity='0.92'/%3E%3Ccircle cx='3.2' cy='28.8' r='2.15' fill='%23D4A359'/%3E%3Ccircle cx='2.6' cy='28.2' r='0.64' fill='%23FFF8E7' fill-opacity='0.92'/%3E%3C/svg%3E") 2 30, crosshair;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  height: 100%;
+  font-family: var(--font-sans);
+  background: var(--paper-alt);
+  color: var(--ink);
+  overflow: hidden;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+button, select {
+  font-family: inherit;
+  color: inherit;
+}
+
+button:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ==================== ESTRUCTURA FULL-BLEED ==================== */
+.app-shell {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+}
+
+.main-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.stage-view {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+/* ==================== ISLAS FLOTANTES (.hud-island) ==================== */
+.hud-island {
+  background: var(--paper);
+  border: 1.5px solid var(--border-ink);
+  border-radius: var(--radius-md);
+  box-shadow: 0 3px 0 var(--shadow-hard);
+  color: var(--ink);
+}
+
+.hud-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--border-hair);
+  flex-shrink: 0;
+}
+
+/* SUPERIOR IZQUIERDA */
+.hud-top-left {
+  position: fixed;
+  top: 14px;
+  left: 14px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 8px 5px 11px;
+  height: 44px;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.brand-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.brand-title {
+  font-family: var(--font-serif);
+  font-size: 1.18rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  color: var(--ink);
+}
+
+.mode-tabs {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.mode-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  padding: 5px 10px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease, transform 0.08s ease;
+}
+
+.mode-tab svg {
+  flex-shrink: 0;
+}
+
+.mode-tab:hover {
+  color: var(--ink);
+  background: var(--paper-alt);
+}
+
+.mode-tab:active {
+  transform: translateY(1px);
+}
+
+.mode-tab.active {
+  background: var(--accent);
+  border-color: var(--border-ink);
+  color: var(--accent-ink);
+}
+
+/* SUPERIOR DERECHA */
+.hud-top-right {
+  position: fixed;
+  top: 14px;
+  right: 14px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 7px;
+  height: 44px;
+}
+
+.select-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+
+.select-wrap select {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 1px solid var(--border-hair);
+  background: var(--paper-alt);
+  color: var(--ink);
+  padding: 0 24px 0 9px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--ink-muted) 50%),
+    linear-gradient(135deg, var(--ink-muted) 50%, transparent 50%);
+  background-position: calc(100% - 11px) 50%, calc(100% - 7px) 50%;
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.select-wrap select:hover {
+  border-color: var(--border-ink);
+}
+
+.island-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink);
+  border-radius: var(--radius-sm);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease, transform 0.08s ease;
+}
+
+.island-btn-icon {
+  width: 30px;
+  padding: 0;
+}
+
+.island-btn:hover {
+  background: var(--paper-alt);
+  border-color: var(--border-hair);
+}
+
+.island-btn:active {
+  transform: translateY(2px);
+}
+
+/* Alternancia de iconos Sol / Luna por tema */
+.theme-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.theme-icon .icon-sun {
+  display: none;
+}
+
+.theme-icon .icon-moon {
+  display: block;
+}
+
+[data-theme="dark"] .theme-icon .icon-sun {
+  display: block;
+}
+
+[data-theme="dark"] .theme-icon .icon-moon {
+  display: none;
+}
+
+/* DOCK INFERIOR: CONTINENTES */
+.hud-bottom-dock {
+  position: fixed;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  padding: 5px;
+  max-width: calc(100vw - 28px);
+}
+
+.continent-pills {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.continent-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.pill {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  padding: 5px 11px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease, transform 0.08s ease;
+}
+
+.pill small {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.pill:hover {
+  background: var(--paper-alt);
+  color: var(--ink);
+}
+
+.pill:active {
+  transform: translateY(1px);
+}
+
+.pill.active {
+  background: var(--ink);
+  border-color: var(--border-ink);
+  color: var(--paper);
+}
+
+.pill.active small {
+  color: var(--paper);
+  opacity: 0.72;
+}
+
+/* ==================== BOTONES TÁCTILES COMUNES ==================== */
+.primary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1.5px solid var(--border-ink);
+  background: var(--accent);
+  color: var(--accent-ink);
+  padding: 9px 18px;
+  border-radius: var(--radius-sm);
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 3px 0 var(--shadow-hard);
+  transition: background 0.12s ease, transform 0.08s ease, box-shadow 0.08s ease;
+}
+
+.primary-btn:hover {
+  background: var(--accent-hover);
+}
+
+.primary-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--shadow-hard);
+}
+
+.secondary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1.5px solid var(--border-ink);
+  background: var(--paper-raised);
+  color: var(--ink);
+  padding: 9px 16px;
+  border-radius: var(--radius-sm);
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 3px 0 var(--shadow-hard);
+  transition: background 0.12s ease, transform 0.08s ease, box-shadow 0.08s ease;
+}
+
+.secondary-btn:hover {
+  background: var(--paper-alt);
+}
+
+.secondary-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--shadow-hard);
+}
+
+.ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1.5px solid var(--border-ink);
+  background: var(--paper-raised);
+  color: var(--ink);
+  padding: 5px 10px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 2px 0 var(--shadow-hard);
+  transition: background 0.12s ease, color 0.12s ease, transform 0.08s ease, box-shadow 0.08s ease;
+}
+
+.ghost-btn:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.ghost-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 0 0 var(--shadow-hard);
+}
+
+.danger-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1.5px solid var(--state-miss-stroke);
+  background: var(--paper-raised);
+  color: var(--state-miss);
+  padding: 9px 16px;
+  border-radius: var(--radius-sm);
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 3px 0 var(--state-miss-stroke);
+  transition: background 0.12s ease, color 0.12s ease, transform 0.08s ease, box-shadow 0.08s ease;
+}
+
+.danger-btn:hover {
+  background: var(--state-miss);
+  color: #FBF8F1;
+}
+
+.danger-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--state-miss-stroke);
+}
+
+/* ==================== VISTA MAPA FULL-BLEED ==================== */
+.map-container {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background:
+    radial-gradient(ellipse 80% 72% at 50% 45%, var(--ocean-center) 0%, var(--ocean-bg) 60%, var(--ocean-edge) 100%);
+  overflow: hidden;
+  cursor: var(--cursor-map-pan);
+}
+
+/* Retícula cartográfica sutil + textura de oleaje grabado */
+.map-container::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, var(--ocean-grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--ocean-grid) 1px, transparent 1px);
+  background-size: 72px 72px;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.map-container::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0.28;
+  background-size: 112px 76px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='112' height='76' viewBox='0 0 112 76'%3E%3Cg fill='none' stroke='%234A5E6A' stroke-width='0.9' stroke-linecap='round'%3E%3Cpath d='M12 18q3-2.2 6 0t6 0'/%3E%3Cpath d='M68 14q2.5-1.8 5 0t5 0'/%3E%3Cpath d='M38 54q3-2.2 6 0t6 0'/%3E%3Cpath d='M88 58q2.5-1.8 5 0t5 0'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+[data-theme="dark"] .map-container::after {
+  opacity: 0.14;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='112' height='76' viewBox='0 0 112 76'%3E%3Cg fill='none' stroke='%238CA4B5' stroke-width='0.85' stroke-linecap='round'%3E%3Cpath d='M12 18q3-2.2 6 0t6 0'/%3E%3Cpath d='M68 14q2.5-1.8 5 0t5 0'/%3E%3Cpath d='M38 54q3-2.2 6 0t6 0'/%3E%3Cpath d='M88 58q2.5-1.8 5 0t5 0'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+#bathymetry-flood {
+  flood-color: var(--coastal-halo);
+  flood-opacity: var(--coastal-halo-opacity);
+}
+
+.map-container.dragging,
+.map-container.dragging .country-path,
+.map-container.dragging .micro-marker,
+.map-container.dragging .micro-hit {
+  cursor: grabbing !important;
+}
+
+#world-svg {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Capas cartográficas grabadas */
+.silhouette-shape {
+  vector-effect: non-scaling-stroke;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+#layer-bathymetry,
+#layer-coastline,
+#layer-land-base,
+#layer-land-relief,
+#layer-lakes,
+#layer-borders,
+#layer-effects {
+  pointer-events: none;
+}
+
+/* Batimetría costera en doble banda no escalable: siempre fina y definida incluso a 10× de zoom */
+.bathymetry-outer {
+  fill: none;
+  stroke: var(--coastal-halo-outer);
+  stroke-width: 9px;
+  stroke-opacity: 0.42;
+}
+
+.bathymetry-inner {
+  fill: none;
+  stroke: var(--coastal-halo);
+  stroke-width: 4.2px;
+  stroke-opacity: var(--coastal-halo-opacity);
+}
+
+/* Sombra costera sutil + contorno sólido de costa */
+.coast-relief-shadow {
+  fill: none;
+  stroke: rgba(34, 28, 20, 0.14);
+  stroke-width: 2.8px;
+}
+
+[data-theme="dark"] .coast-relief-shadow {
+  stroke: rgba(0, 0, 0, 0.34);
+}
+
+.coast-ink-outline {
+  fill: none;
+  stroke: var(--coast-stroke);
+  stroke-width: 1.85px;
+}
+
+/* Base opaca bajo tierra: oculta el trazo costero hacia el interior y respalda continentes atenuados */
+.land-base-fill {
+  fill: var(--land-decor);
+  stroke: var(--land-decor);
+  stroke-width: 0.45px;
+}
+
+/* Textura sutil de papel y relieve solo sobre las masas de tierra */
+.land-relief-overlay {
+  fill: url(#land-paper-grain);
+  stroke: none;
+  opacity: var(--relief-opacity);
+}
+
+/* Polígonos del mapa */
+.land-decor {
+  fill: var(--land-decor);
+  stroke: var(--land-decor);
+  stroke-width: 0.3px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.country-path {
+  fill: var(--land-fill);
+  stroke: var(--land-fill);
+  stroke-width: 0.3px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  cursor: var(--cursor-map-aim);
+  transition: fill 0.14s ease, stroke 0.14s ease, opacity 0.18s ease;
+}
+
+.country-path:hover,
+.country-path.is-hovered {
+  fill: var(--land-hover);
+  stroke: var(--land-hover-stroke);
+  stroke-width: 1.25px;
+}
+
+/* Clases de paleta política del atlas (deterministas por país) */
+.atlas-c0 { --atlas-fill: var(--atlas-0); --atlas-stroke: var(--atlas-0-stroke); }
+.atlas-c1 { --atlas-fill: var(--atlas-1); --atlas-stroke: var(--atlas-1-stroke); }
+.atlas-c2 { --atlas-fill: var(--atlas-2); --atlas-stroke: var(--atlas-2-stroke); }
+.atlas-c3 { --atlas-fill: var(--atlas-3); --atlas-stroke: var(--atlas-3-stroke); }
+.atlas-c4 { --atlas-fill: var(--atlas-4); --atlas-stroke: var(--atlas-4-stroke); }
+.atlas-c5 { --atlas-fill: var(--atlas-5); --atlas-stroke: var(--atlas-5-stroke); }
+.atlas-c6 { --atlas-fill: var(--atlas-6); --atlas-stroke: var(--atlas-6-stroke); }
+.atlas-c7 { --atlas-fill: var(--atlas-7); --atlas-stroke: var(--atlas-7-stroke); }
+.atlas-c8 { --atlas-fill: var(--atlas-8); --atlas-stroke: var(--atlas-8-stroke); }
+.atlas-c9 { --atlas-fill: var(--atlas-9); --atlas-stroke: var(--atlas-9-stroke); }
+
+/* Patrón de tramado diagonal fino de grabado para países fallados */
+.miss-hatch-bg {
+  fill: var(--miss-hatch-bg);
+}
+
+.miss-hatch-line {
+  stroke: var(--miss-hatch-line);
+  stroke-width: 1.45px;
+}
+
+.country-path.state-first,
+.country-path.state-second {
+  fill: var(--atlas-fill, var(--state-first));
+  stroke: var(--atlas-fill, var(--state-first));
+  stroke-width: 0.35px;
+}
+
+.country-path.state-miss {
+  fill: url(#miss-hatch);
+  stroke: var(--state-miss-stroke);
+  stroke-width: 0.45px;
+}
+
+.country-path.state-reveal {
+  fill: var(--state-reveal);
+  stroke: var(--paper-raised);
+  stroke-width: 1.8px;
+  animation: pulseCountry 0.95s ease-in-out infinite;
+}
+
+.country-path.state-flash {
+  fill: var(--state-flash) !important;
+  stroke: var(--state-miss-stroke) !important;
+  stroke-width: 1.2px !important;
+}
+
+.country-path.dimmed {
+  opacity: 0.34;
+  pointer-events: none;
+}
+
+/* Lagos reales con agua oceánica y orilla sepia */
+.lake-path {
+  fill: var(--lake-fill);
+  fill-rule: evenodd;
+  stroke: var(--lake-stroke);
+  stroke-width: 0.5px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+/* Fronteras terrestres interiores en trazo punto-raya grabada */
+.border-line {
+  fill: none;
+  stroke: var(--border-stroke);
+  stroke-width: 0.88px;
+  stroke-dasharray: 4.5 2 1.1 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+/* Microestados e islas pequeñas (anillo continuo estilo lupa grabada) */
+.micro-marker {
+  cursor: var(--cursor-map-aim);
+}
+
+.micro-hit {
+  fill: transparent;
+  stroke: none;
+  pointer-events: all;
+  cursor: var(--cursor-map-aim);
+}
+
+.micro-sheen {
+  fill: none;
+  stroke: var(--micro-ring-sheen);
+  stroke-width: 2.3px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+
+.micro-ring {
+  fill: transparent;
+  stroke: var(--micro-ring-stroke);
+  stroke-width: 1.05px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+  transition: fill 0.14s ease, fill-opacity 0.14s ease, stroke 0.14s ease, stroke-width 0.14s ease, opacity 0.14s ease;
+}
+
+.micro-core {
+  fill: var(--land-fill);
+  stroke: var(--land-stroke);
+  stroke-width: 0.72px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+  transition: fill 0.14s ease, stroke 0.14s ease, stroke-width 0.14s ease;
+}
+
+.micro-marker.has-poly .micro-ring {
+  opacity: 0.9;
+}
+
+/* Hover sincronizado: ilumina polígono interior + aro */
+.micro-marker:hover .micro-ring,
+.micro-marker.is-hovered .micro-ring {
+  fill: var(--micro-hover-fill);
+  fill-opacity: 1;
+  stroke: var(--land-hover-stroke);
+  stroke-width: 1.45px;
+  opacity: 1;
+}
+
+.micro-marker:hover .micro-core,
+.micro-marker.is-hovered .micro-core {
+  fill: var(--land-hover);
+  stroke: var(--land-hover-stroke);
+  stroke-width: 1px;
+}
+
+/* Estados de resultado */
+.micro-marker.state-first .micro-ring,
+.micro-marker.state-second .micro-ring {
+  fill: var(--atlas-fill, var(--state-first));
+  fill-opacity: 0.28;
+  stroke: var(--atlas-stroke, var(--state-first-stroke));
+  stroke-width: 1.3px;
+  opacity: 1;
+}
+
+.micro-marker.state-first .micro-core,
+.micro-marker.state-second .micro-core {
+  fill: var(--atlas-fill, var(--state-first));
+  stroke: var(--atlas-stroke, var(--state-first-stroke));
+}
+
+.micro-marker.state-miss .micro-ring {
+  fill: var(--state-miss);
+  fill-opacity: 0.22;
+  stroke: var(--state-miss-stroke);
+  stroke-width: 1.25px;
+  opacity: 1;
+}
+
+.micro-marker.state-miss .micro-core {
+  fill: var(--state-miss);
+  stroke: var(--state-miss-stroke);
+}
+
+.micro-marker.state-reveal .micro-ring {
+  fill: var(--state-reveal);
+  fill-opacity: 0.26;
+  stroke: var(--state-reveal);
+  stroke-width: 1.65px;
+  opacity: 1;
+  animation: pulseCountry 0.95s ease-in-out infinite;
+}
+
+.micro-marker.state-reveal .micro-core {
+  fill: var(--state-reveal);
+  stroke: var(--paper-raised);
+  stroke-width: 1.2px;
+  animation: pulseCountry 0.95s ease-in-out infinite;
+}
+
+.micro-marker.state-flash .micro-ring {
+  fill: var(--state-flash) !important;
+  fill-opacity: 0.36 !important;
+  stroke: var(--state-miss-stroke) !important;
+  stroke-width: 1.5px;
+  opacity: 1;
+}
+
+.micro-marker.state-flash .micro-core {
+  fill: var(--state-flash) !important;
+  stroke: var(--state-miss-stroke) !important;
+}
+
+.micro-marker.dimmed {
+  opacity: 0.14;
+  pointer-events: none;
+}
+
+/* Anillo de radar para país revelado */
+.ping-ring {
+  fill: none;
+  stroke: var(--state-reveal);
+  stroke-width: 1.8;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+  animation: pingExpand 1.35s ease-out infinite;
+}
+
+/* Mancha orgánica de tinta del cálamo al marcar un país */
+.ink-blot {
+  pointer-events: none;
+  mix-blend-mode: multiply;
+}
+
+[data-theme="dark"] .ink-blot {
+  mix-blend-mode: normal;
+}
+
+.ink-blot.ink-atlas {
+  fill: var(--atlas-stroke, var(--state-first));
+}
+
+.ink-blot.ink-first {
+  fill: var(--state-first);
+}
+
+.ink-blot.ink-second {
+  fill: var(--state-second);
+}
+
+.ink-blot.ink-miss {
+  fill: var(--state-miss);
+}
+
+.ink-blot.ink-neutral {
+  fill: var(--ink-blot-neutral);
+}
+
+.ink-blot-inner {
+  transform-origin: 0 0;
+  animation: inkBlotFade 950ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.ink-blot-drop {
+  opacity: 0.82;
+}
+
+@keyframes pulseCountry {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.72; }
+}
+
+@keyframes pingExpand {
+  0% { r: 4; opacity: 0.95; stroke-width: 2.2; }
+  100% { r: 26; opacity: 0; stroke-width: 0.3; }
+}
+
+@keyframes inkBlotFade {
+  0% {
+    transform: scale(0.18);
+    opacity: 0.92;
+  }
+  18% {
+    transform: scale(1.04);
+    opacity: 0.78;
+  }
+  48% {
+    transform: scale(1.14);
+    opacity: 0.44;
+  }
+  100% {
+    transform: scale(1.26);
+    opacity: 0;
+  }
+}
+
+/* ==================== STACK CENTRAL: PROMPT + TOAST ==================== */
+.prompt-stack {
+  position: absolute;
+  top: 66px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: min(92vw, 560px);
+  pointer-events: none;
+}
+
+@media (min-width: 1360px) {
+  .prompt-stack {
+    top: 14px;
+  }
+}
+
+.floating-prompt {
+  position: relative;
+  width: 100%;
+  background: var(--paper);
+  border: 1.5px solid var(--border-ink);
+  border-radius: var(--radius-md);
+  box-shadow: 0 3px 0 var(--shadow-hard);
+  overflow: hidden;
+  pointer-events: auto;
+}
+
+.prompt-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px 10px;
+}
+
+.prompt-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.prompt-flag-box {
+  width: 72px;
+  height: 48px;
+  border-radius: 4px;
+  overflow: hidden;
+  border: 1.5px solid var(--border-ink);
+  background: var(--paper-alt);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.prompt-flag-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.prompt-flag-emoji {
+  font-size: 2rem;
+  line-height: 1;
+}
+
+.prompt-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.prompt-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 3px;
+  flex-wrap: wrap;
+}
+
+.prompt-kicker {
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+/* 3 cuadraditos táctiles 7×7px */
+.tries-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: var(--paper-alt);
+  border: 1px solid var(--border-hair);
+}
+
+.try-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 1.5px;
+  background: var(--accent);
+  border: 1px solid var(--border-ink);
+  transition: opacity 0.18s ease, background 0.18s ease, transform 0.18s ease;
+}
+
+.try-dot.spent {
+  background: transparent;
+  border-color: var(--ink-faint);
+  opacity: 0.45;
+  transform: scale(0.85);
+}
+
+.prompt-title {
+  font-family: var(--font-serif);
+  font-size: 1.45rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: var(--ink);
+}
+
+.prompt-hint {
+  margin-top: 4px;
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.prompt-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Fila inferior de telemetría en JetBrains Mono */
+.prompt-telemetry {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  border-top: 1px solid var(--border-hair);
+  background: var(--paper-alt);
+  padding: 6px 14px 9px;
+  gap: 8px;
+}
+
+.metric {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.metric-label {
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.metric strong {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.metric-streak-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.streak-bolt {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+/* Barra de progreso sólida 3px pegada al borde inferior interno */
+.card-progress-track {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--border-hair);
+  pointer-events: none;
+}
+
+.card-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--accent);
+  transition: width 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* TOAST FLOTANTE (dentro de .prompt-stack, nunca solapa) */
+@keyframes toastIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.map-toast {
+  padding: 7px 14px;
+  border-radius: var(--radius-sm);
+  font-size: 0.82rem;
+  font-weight: 700;
+  border: 1.5px solid var(--border-ink);
+  box-shadow: 0 3px 0 var(--shadow-hard);
+  pointer-events: none;
+  max-width: 100%;
+  text-align: center;
+  line-height: 1.3;
+  animation: toastIn 0.18s ease forwards;
+}
+
+.map-toast.toast-success {
+  background: var(--state-first);
+  color: #FBF8F1;
+}
+
+.map-toast.toast-warn {
+  background: var(--state-second);
+  color: #181715;
+}
+
+.map-toast.toast-error {
+  background: var(--state-miss);
+  color: #FBF8F1;
+}
+
+.map-toast.toast-info {
+  background: var(--state-reveal);
+  color: #FBF8F1;
+}
+
+/* ==================== CONTROLES DE ZOOM Y LEYENDA ==================== */
+.map-controls {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
+.map-ctrl-btn {
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-bottom: 1px solid var(--border-hair);
+  background: var(--paper);
+  color: var(--ink);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.map-ctrl-btn:last-child {
+  border-bottom: none;
+}
+
+.map-ctrl-btn:hover {
+  background: var(--paper-alt);
+  color: var(--accent);
+}
+
+.map-ctrl-btn:active {
+  background: var(--accent-soft);
+}
+
+.map-legend {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 12px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.map-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  display: inline-block;
+  border: 1px solid var(--border-ink);
+}
+
+.swatch-trio {
+  display: inline-flex;
+  width: 24px;
+  height: 10px;
+  border-radius: 2px;
+  overflow: hidden;
+  border: 1px solid var(--border-ink);
+  flex-shrink: 0;
+}
+
+.swatch-seg {
+  flex: 1;
+  height: 100%;
+  display: block;
+}
+
+.swatch-seg-a { background: var(--atlas-0); }
+.swatch-seg-b { background: var(--atlas-2); }
+.swatch-seg-c { background: var(--atlas-3); }
+
+.swatch-miss {
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--miss-hatch-bg) 0 2.5px,
+    var(--miss-hatch-line) 2.5px 4px
+  );
+}
+
+/* ==================== VISTA QUIZ CAPITALES ==================== */
+#quiz-view {
+  overflow-y: auto;
+  padding: 82px 18px 86px;
+  background-color: var(--paper-alt);
+  background-image: radial-gradient(var(--border-hair) 1.25px, transparent 1.25px);
+  background-size: 22px 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.quiz-shell {
+  width: 100%;
+  max-width: 620px;
+  margin: auto;
+}
+
+.quiz-card {
+  position: relative;
+  overflow: hidden;
+  background: var(--paper);
+  border: 1.5px solid var(--border-ink);
+  border-radius: var(--radius-lg);
+  box-shadow: 5px 5px 0 var(--shadow-hard);
+  display: flex;
+  flex-direction: column;
+}
+
+.quiz-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 18px;
+  background: var(--paper-alt);
+  border-bottom: 1px solid var(--border-hair);
+}
+
+.quiz-direction-toggle {
+  display: inline-flex;
+  background: var(--paper);
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border-ink);
+}
+
+.dir-btn {
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  padding: 4px 10px;
+  border-radius: 4px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.dir-btn:hover {
+  color: var(--ink);
+}
+
+.dir-btn.active {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.quiz-metrics {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.quiz-metrics .metric {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+}
+
+.quiz-progress-track {
+  width: 100%;
+  height: 3px;
+  background: var(--border-hair);
+}
+
+.quiz-body {
+  padding: 28px 24px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.quiz-question-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+}
+
+.quiz-flag-wrap {
+  width: 120px;
+  height: 80px;
+  border-radius: 5px;
+  overflow: hidden;
+  border: 1.5px solid var(--border-ink);
+  background: var(--paper-alt);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 6px;
+}
+
+.quiz-flag-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.quiz-question {
+  font-family: var(--font-serif);
+  font-size: 2.2rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.12;
+  color: var(--ink);
+}
+
+.continent-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  background: var(--paper-alt);
+  color: var(--ink-muted);
+  border: 1px solid var(--border-hair);
+}
+
+.quiz-options {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+}
+
+@keyframes quizWrongShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-4px); }
+  45% { transform: translateX(4px); }
+  70% { transform: translateX(-2px); }
+  85% { transform: translateX(2px); }
+}
+
+.quiz-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 15px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border-ink);
+  background: var(--paper-raised);
+  color: var(--ink);
+  font-size: 0.95rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 3px 0 var(--shadow-hard);
+  transition: background 0.12s ease, border-color 0.12s ease, transform 0.08s ease, box-shadow 0.08s ease;
+}
+
+.quiz-option:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+
+.quiz-option:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--shadow-hard);
+}
+
+.quiz-option:disabled {
+  cursor: default;
+}
+
+.opt-key {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  background: var(--paper-alt);
+  border: 1.5px solid var(--border-ink);
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.quiz-option:hover:not(:disabled) .opt-key {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.quiz-option.correct {
+  background: var(--state-first);
+  border-color: var(--state-first-stroke);
+  color: #FBF8F1;
+  box-shadow: 0 3px 0 var(--state-first-stroke);
+}
+
+.quiz-option.correct .opt-key {
+  background: var(--state-first-stroke);
+  border-color: #FBF8F1;
+  color: #FBF8F1;
+}
+
+.quiz-option.wrong {
+  background: var(--state-miss);
+  border-color: var(--state-miss-stroke);
+  color: #FBF8F1;
+  box-shadow: 0 3px 0 var(--state-miss-stroke);
+  animation: quizWrongShake 0.3s ease;
+}
+
+.quiz-option.wrong .opt-key {
+  background: var(--state-miss-stroke);
+  border-color: #FBF8F1;
+  color: #FBF8F1;
+}
+
+.quiz-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 15px;
+  border-radius: var(--radius-sm);
+  background: var(--paper-alt);
+  border: 1.5px solid var(--border-ink);
+}
+
+.quiz-feedback.is-correct {
+  border-left: 5px solid var(--state-first);
+}
+
+.quiz-feedback.is-wrong {
+  border-left: 5px solid var(--state-miss);
+}
+
+.quiz-feedback p {
+  font-size: 0.88rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+.quiz-shortcut-hint {
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--ink-muted);
+}
+
+.quiz-shortcut-hint kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  background: var(--paper-alt);
+  border: 1px solid var(--border-ink);
+  color: var(--ink);
+}
+
+/* ==================== MODALES ==================== */
+@keyframes modalBackdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes modalCardIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(24, 23, 21, 0.56);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  z-index: 100;
+  animation: modalBackdropIn 0.16s ease;
+}
+
+.modal-card {
+  width: min(100%, 540px);
+  max-height: 88vh;
+  overflow-y: auto;
+  background: var(--paper);
+  border: 1.5px solid var(--border-ink);
+  border-radius: var(--radius-lg);
+  padding: 24px 26px;
+  box-shadow: 6px 6px 0 var(--shadow-hard);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  animation: modalCardIn 0.2s ease;
+}
+
+.modal-wide {
+  width: min(100%, 680px);
+}
+
+.modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-hair);
+}
+
+.modal-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.modal-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.modal-header h2 {
+  font-family: var(--font-serif);
+  font-size: 1.55rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: var(--ink);
+}
+
+.close-btn {
+  border: 1.5px solid var(--border-ink);
+  background: var(--paper-raised);
+  color: var(--ink);
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 2px 0 var(--shadow-hard);
+  transition: background 0.12s ease, transform 0.08s ease, box-shadow 0.08s ease;
+}
+
+.close-btn:hover {
+  background: var(--paper-alt);
+}
+
+.close-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 0 0 var(--shadow-hard);
+}
+
+.summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+.stat-box {
+  background: var(--paper-alt);
+  border: 1.5px solid var(--border-ink);
+  border-radius: var(--radius-sm);
+  padding: 12px 10px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.stat-box-accent {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.stat-box-accent strong {
+  color: var(--accent);
+}
+
+.stat-label {
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  color: var(--ink-muted);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.stat-box strong {
+  font-family: var(--font-mono);
+  font-size: 1.22rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+.missed-section h3,
+.stats-section h3 {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  margin-bottom: 9px;
+  color: var(--ink-muted);
+}
+
+.missed-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  max-height: 185px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.missed-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border-radius: 4px;
+  background: var(--paper-alt);
+  border: 1px solid var(--border-hair);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.missed-chip img {
+  width: 20px;
+  height: 14px;
+  object-fit: cover;
+  border-radius: 2px;
+  border: 1px solid var(--border-ink);
+}
+
+.records-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 9px;
+  max-height: 190px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.record-item {
+  background: var(--paper-alt);
+  border: 1px solid var(--border-hair);
+  border-left: 3px solid var(--accent);
+  border-radius: 4px;
+  padding: 10px 12px;
+  font-size: 0.78rem;
+}
+
+.record-item strong {
+  display: block;
+  font-size: 0.84rem;
+  margin-bottom: 3px;
+  color: var(--ink);
+}
+
+.record-item span {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-hair);
+}
+
+/* Scrollbars discretos */
+.modal-card::-webkit-scrollbar,
+.missed-list::-webkit-scrollbar,
+.records-list::-webkit-scrollbar,
+#quiz-view::-webkit-scrollbar {
+  width: 6px;
+}
+
+.modal-card::-webkit-scrollbar-thumb,
+.missed-list::-webkit-scrollbar-thumb,
+.records-list::-webkit-scrollbar-thumb,
+#quiz-view::-webkit-scrollbar-thumb {
+  background: var(--border-hair);
+  border-radius: 3px;
+}
+
+/* ==================== RESPONSIVE ==================== */
+@media (max-width: 960px) {
+  .map-legend {
+    display: none;
+  }
+}
+
+@media (max-width: 780px) {
+  .hud-top-left {
+    top: 10px;
+    left: 10px;
+    gap: 6px;
+    padding: 4px 6px 4px 9px;
+    height: 40px;
+  }
+
+  .brand-title {
+    display: none;
+  }
+
+  .hud-top-right {
+    top: 10px;
+    right: 10px;
+    gap: 4px;
+    padding: 4px 6px;
+    height: 40px;
+  }
+
+  .island-btn .btn-label {
+    display: none;
+  }
+
+  .prompt-stack {
+    top: 58px;
+    width: calc(100vw - 20px);
+  }
+
+  .prompt-top-row {
+    flex-wrap: wrap;
+    padding: 9px 11px 8px;
+    gap: 8px;
+  }
+
+  .prompt-flag-box {
+    width: 60px;
+    height: 40px;
+  }
+
+  .prompt-title {
+    font-size: 1.2rem;
+  }
+
+  .prompt-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .prompt-telemetry {
+    padding: 5px 11px 8px;
+    gap: 4px;
+  }
+
+  .prompt-telemetry .metric {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+  }
+
+  .hud-bottom-dock {
+    bottom: 10px;
+    max-width: calc(100vw - 20px);
+  }
+
+  .map-controls {
+    right: 10px;
+    bottom: 62px;
+  }
+
+  #quiz-view {
+    padding: 64px 12px 70px;
+    align-items: flex-start;
+  }
+
+  .quiz-card-header {
+    padding: 10px 14px;
+  }
+
+  .quiz-body {
+    padding: 20px 16px 18px;
+    gap: 16px;
+  }
+
+  .quiz-question {
+    font-size: 1.7rem;
+  }
+
+  .quiz-options {
+    grid-template-columns: 1fr;
+  }
+
+  .summary-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 520px) {
+  .mode-tab {
+    padding: 5px 7px;
+    font-size: 0.76rem;
+  }
+
+  .mode-tab svg {
+    display: none;
+  }
+
+  .select-wrap select {
+    max-width: 84px;
+    padding: 0 18px 0 6px;
+    font-size: 0.7rem;
+  }
+}
