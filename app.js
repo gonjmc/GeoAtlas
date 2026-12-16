@@ -9,6 +9,7 @@
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const STORAGE_KEY = 'geoatlas_stats_v1';
   const THEME_KEY = 'geoatlas_theme_v1';
+  const SOUND_KEY = 'geoatlas_sound_v1';
   const MAX_TRIES = 3;
 
   const COUNTRIES = window.COUNTRIES;
@@ -154,6 +155,7 @@
     roundSize: document.getElementById('round-size'),
     btnRestart: document.getElementById('btn-restart'),
     btnStats: document.getElementById('btn-stats'),
+    btnSound: document.getElementById('btn-sound'),
     btnTheme: document.getElementById('btn-theme'),
     themeIcon: document.getElementById('theme-icon'),
 
@@ -320,7 +322,88 @@
     saveStats(stats);
   }
 
-  // ==================== TEMA CLARO / OSCURO ====================
+  // ==================== TEMA CLARO / OSCURO Y SONIDO ====================
+  let audioCtx = null;
+  let soundMuted = false;
+
+  function initSound() {
+    try {
+      soundMuted = localStorage.getItem(SOUND_KEY) === 'muted';
+    } catch (_) {
+      soundMuted = false;
+    }
+    if (el.btnSound) {
+      el.btnSound.setAttribute('data-muted', String(soundMuted));
+      el.btnSound.title = soundMuted ? 'Activar sonido' : 'Silenciar sonido';
+    }
+  }
+
+  function toggleSound() {
+    soundMuted = !soundMuted;
+    if (el.btnSound) {
+      el.btnSound.setAttribute('data-muted', String(soundMuted));
+      el.btnSound.title = soundMuted ? 'Activar sonido' : 'Silenciar sonido';
+    }
+    try { localStorage.setItem(SOUND_KEY, soundMuted ? 'muted' : 'on'); } catch (_) {}
+    if (!soundMuted) playSound('soft');
+  }
+
+  function getAudioCtx() {
+    if (soundMuted) return null;
+    if (!audioCtx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
+      audioCtx = new Ctx();
+    }
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+    return audioCtx;
+  }
+
+  function playTone(ctx, freq, startOffset, duration, type = 'sine', peakGain = 0.12, endFreq = null) {
+    const t0 = ctx.currentTime + startOffset;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t0);
+    if (endFreq !== null) {
+      osc.frequency.exponentialRampToValueAtTime(endFreq, t0 + duration);
+    }
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.linearRampToValueAtTime(peakGain, t0 + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(t0);
+    osc.stop(t0 + duration + 0.02);
+  }
+
+  function playSound(kind) {
+    const ctx = getAudioCtx();
+    if (!ctx) return;
+
+    if (kind === 'correct') {
+      // Dos notas cálidas tipo marimba/campanilla ascendente con ligera subida en racha
+      const semitones = Math.min(4, Math.floor((state.streak || 0) / 3));
+      const mult = Math.pow(2, semitones / 12);
+      playTone(ctx, 523.25 * mult, 0, 0.16, 'sine', 0.11);
+      playTone(ctx, 783.99 * mult, 0.065, 0.24, 'triangle', 0.09);
+    } else if (kind === 'soft') {
+      // Acierto en 2.º–3.er intento: nota cálida discreta
+      playTone(ctx, 659.25, 0, 0.18, 'sine', 0.09);
+    } else if (kind === 'wrong') {
+      // Error: golpe suave y grave amortiguado (nunca estridente)
+      playTone(ctx, 215, 0, 0.14, 'triangle', 0.11, 155);
+      playTone(ctx, 160, 0.04, 0.13, 'sine', 0.07, 130);
+    } else if (kind === 'complete') {
+      // Arpegio breve editorial al completar la ronda
+      [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) => {
+        playTone(ctx, f, idx * 0.08, 0.30, 'triangle', 0.085);
+      });
+    }
+  }
+
   function initTheme() {
     const saved = localStorage.getItem(THEME_KEY) || 'light';
     applyTheme(saved);
@@ -987,6 +1070,7 @@
       const msg = isFirstTry
         ? `✓ ¡Correcto! ${target.name} — ${target.capital}`
         : `✓ ${target.name} (${target.capital})`;
+      playSound(isFirstTry ? 'correct' : 'soft');
       showToast(msg, isFirstTry ? 'success' : 'warn');
 
       completeCurrentMapCountry(isFirstTry, resultType);
@@ -994,6 +1078,7 @@
     }
 
     // Fallo
+    playSound('wrong');
     spawnInkBlot(clickEvent, 'miss');
     state.tries++;
     state.streak = 0;
@@ -1163,6 +1248,7 @@
       state.firstTryHits++;
       state.streak++;
       if (state.streak > state.bestStreakRound) state.bestStreakRound = state.streak;
+      playSound('correct');
       el.quizFeedbackText.textContent = `✓ ¡Correcto! La capital de ${target.name} es ${target.capital}.`;
     } else {
       clickedBtn.classList.add('wrong');
@@ -1170,6 +1256,7 @@
       if (!state.missedCodes.includes(target.code)) {
         state.missedCodes.push(target.code);
       }
+      playSound('wrong');
       el.quizFeedbackText.textContent = `✕ Incorrecto. La respuesta correcta es ${
         state.quizDir === 'country-to-capital' ? target.capital : target.name
       } (${target.name} — ${target.capital}).`;
@@ -1246,6 +1333,7 @@
     const accuracy = total === 0 ? 0 : Math.round((state.firstTryHits / total) * 100);
 
     recordRoundSummary(accuracy, elapsedSec);
+    playSound('complete');
 
     el.sumAccuracy.textContent = `${accuracy}%`;
     el.sumScore.textContent = `${state.firstTryHits} / ${total}`;
@@ -1440,6 +1528,11 @@
       }
     });
 
+    // Sonido activar / silenciar
+    if (el.btnSound) {
+      el.btnSound.addEventListener('click', toggleSound);
+    }
+
     // Tema claro / oscuro
     el.btnTheme.addEventListener('click', () => {
       const current = document.documentElement.getAttribute('data-theme');
@@ -1449,6 +1542,7 @@
 
   // ==================== ARRANQUE ====================
   initTheme();
+  initSound();
   buildMap();
   bindEvents();
   startRound();

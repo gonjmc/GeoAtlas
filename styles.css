@@ -413,10 +413,28 @@ select:focus-visible {
 }
 
 /* Alternancia de iconos Sol / Luna por tema */
-.theme-icon {
+.theme-icon,
+.sound-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+.sound-icon .icon-sound-off {
+  display: none;
+}
+
+.sound-icon .icon-sound-on {
+  display: block;
+}
+
+#btn-sound[data-muted="true"] .icon-sound-off {
+  display: block;
+  color: var(--ink-muted);
+}
+
+#btn-sound[data-muted="true"] .icon-sound-on {
+  display: none;
 }
 
 .theme-icon .icon-sun {
