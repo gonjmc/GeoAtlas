@@ -2,3 +2,10 @@
 Thumbs.db
 *.geojson
 *.tmp
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.vscode/
+.idea/

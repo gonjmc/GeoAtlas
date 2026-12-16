@@ -1447,7 +1447,7 @@
     state.quizAnswered = false;
     el.quizFeedback.classList.add('hidden');
     el.quizFeedback.classList.remove('is-correct', 'is-wrong');
-    el.quizOptions.innerHTML = '';
+    el.quizOptions.replaceChildren();
     el.quizContinentBadge.textContent = target.continent;
 
     const isRequeue = state.seenCodes.has(target.code);
@@ -1479,7 +1479,12 @@
       btn.className = 'quiz-option';
       btn.dataset.code = opt.code;
       const label = state.quizDir === 'country-to-capital' ? opt.capital : opt.name;
-      btn.innerHTML = `<span class="opt-key">${i + 1}</span><span>${label}</span>`;
+      const keySpan = document.createElement('span');
+      keySpan.className = 'opt-key';
+      keySpan.textContent = String(i + 1);
+      const labelSpan = document.createElement('span');
+      labelSpan.textContent = label;
+      btn.append(keySpan, labelSpan);
       btn.addEventListener('click', () => handleQuizAnswer(opt.code, btn));
       el.quizOptions.appendChild(btn);
     });
@@ -1635,7 +1640,7 @@
     el.sumStreak.textContent = String(state.bestStreakRound);
     el.sumTime.textContent = formatTime(elapsedSec);
 
-    el.sumMissedList.innerHTML = '';
+    el.sumMissedList.replaceChildren();
     if (state.missedCodes.length > 0) {
       el.sumMissedSection.classList.remove('hidden');
       el.btnPracticeMissed.classList.remove('hidden');
@@ -1645,7 +1650,11 @@
         if (!c) return;
         const chip = document.createElement('span');
         chip.className = 'missed-chip';
-        chip.innerHTML = `<img src="${window.getFlagUrl(c.code)}" alt="" onerror="this.style.display='none'" /> ${c.name} (${c.capital})`;
+        const img = document.createElement('img');
+        img.src = window.getFlagUrl(c.code);
+        img.alt = '';
+        img.addEventListener('error', () => { img.style.display = 'none'; });
+        chip.append(img, document.createTextNode(` ${c.name} (${c.capital})`));
         el.sumMissedList.appendChild(chip);
       });
     } else {
@@ -1692,31 +1701,41 @@
     }
 
     // Récords por modo/continente
-    el.stRecordsTable.innerHTML = '';
+    el.stRecordsTable.replaceChildren();
     const recordEntries = Object.entries(stats.records || {});
     if (recordEntries.length === 0) {
-      el.stRecordsTable.innerHTML = '<p style="font-size:0.85rem;color:var(--ink-muted)">Aún no has completado ninguna partida. ¡Empieza a jugar para guardar récords!</p>';
+      const emptyMsg = document.createElement('p');
+      emptyMsg.style.fontSize = '0.85rem';
+      emptyMsg.style.color = 'var(--ink-muted)';
+      emptyMsg.textContent = 'Aún no has completado ninguna partida. ¡Empieza a jugar para guardar récords!';
+      el.stRecordsTable.appendChild(emptyMsg);
     } else {
       recordEntries.forEach(([key, rec]) => {
         const [m, cont] = key.split('|');
         const div = document.createElement('div');
         div.className = 'record-item';
-        div.innerHTML = `
-          <strong>${MODE_LABELS[m] || m} · ${cont}</strong>
-          <span>Mejor precisión: ${rec.bestAccuracy}% · Racha: ${rec.bestStreak}${rec.bestTime !== null ? ' · ' + formatTime(rec.bestTime) : ''}</span>
-        `;
+        const titleEl = document.createElement('strong');
+        titleEl.textContent = `${MODE_LABELS[m] || m} · ${cont || 'Todos'}`;
+        const metaEl = document.createElement('span');
+        const timePart = rec && rec.bestTime !== null && rec.bestTime !== undefined ? ` · ${formatTime(rec.bestTime)}` : '';
+        metaEl.textContent = `Mejor precisión: ${Number(rec?.bestAccuracy) || 0}% · Racha: ${Number(rec?.bestStreak) || 0}${timePart}`;
+        div.append(titleEl, metaEl);
         el.stRecordsTable.appendChild(div);
       });
     }
 
     // Países más fallados
-    el.stHardestList.innerHTML = '';
+    el.stHardestList.replaceChildren();
     const hardest = Object.entries(stats.misses || {})
       .sort((a, b) => b[1] - a[1])
       .slice(0, 15);
 
     if (hardest.length === 0) {
-      el.stHardestList.innerHTML = '<p style="font-size:0.85rem;color:var(--ink-muted)">¡Sin fallos registrados todavía!</p>';
+      const emptyMiss = document.createElement('p');
+      emptyMiss.style.fontSize = '0.85rem';
+      emptyMiss.style.color = 'var(--ink-muted)';
+      emptyMiss.textContent = '¡Sin fallos registrados todavía!';
+      el.stHardestList.appendChild(emptyMiss);
       el.btnPracticeHardest.classList.add('hidden');
     } else {
       el.btnPracticeHardest.classList.remove('hidden');
@@ -1725,7 +1744,13 @@
         if (!c) return;
         const chip = document.createElement('span');
         chip.className = 'missed-chip';
-        chip.innerHTML = `<img src="${window.getFlagUrl(c.code)}" alt="" onerror="this.style.display='none'" /> ${c.name} (${c.capital}) · <strong>${count}×</strong>`;
+        const img = document.createElement('img');
+        img.src = window.getFlagUrl(c.code);
+        img.alt = '';
+        img.addEventListener('error', () => { img.style.display = 'none'; });
+        const countEl = document.createElement('strong');
+        countEl.textContent = `${Number(count) || 0}×`;
+        chip.append(img, document.createTextNode(` ${c.name} (${c.capital}) · `), countEl);
         el.stHardestList.appendChild(chip);
       });
     }

@@ -1,5 +1,7 @@
 # GeoAtlas
 
+[![CI Security & Integrity](https://github.com/gonjmc/GeoAtlas/actions/workflows/ci.yml/badge.svg)](https://github.com/gonjmc/GeoAtlas/actions/workflows/ci.yml)
+
 Juego web interactivo de geografía para practicar las **banderas y capitales de los 197 países del mundo** sobre un mapamundi vectorial de estética editorial grabada (100% HTML, CSS y Vanilla JS, sin dependencias ni servidor).
 
 ## Características
@@ -13,3 +15,8 @@ Juego web interactivo de geografía para practicar las **banderas y capitales de
 
 ## Cómo jugar
 Abre `index.html` directamente en tu navegador o publícalo con **GitHub Pages** (Settings → Pages → Deploy from branch `main`).
+
+## Seguridad y verificación
+- **CSP estricta (`script-src 'self'`)** sin scripts ni handlers inline, política `no-referrer` y **0 usos de `innerHTML`** en toda la aplicación.
+- Puerta automatizada en CI (`node scripts/verify.mjs`) que valida sintaxis JS, ausencia de sinks XSS, cobertura de los 197 países e integridad de IDs del DOM.
+- Consulta [SECURITY.md](SECURITY.md) y [LICENSE](LICENSE).
