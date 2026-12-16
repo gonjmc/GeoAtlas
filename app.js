@@ -8,9 +8,12 @@
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const STORAGE_KEY = 'geoatlas_stats_v1';
+  const SRS_KEY = 'geoatlas_srs_v1';
   const THEME_KEY = 'geoatlas_theme_v1';
   const SOUND_KEY = 'geoatlas_sound_v1';
   const MAX_TRIES = 3;
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const SRS_SESSION_SIZE = 15;
 
   const COUNTRIES = window.COUNTRIES;
   const MAP_DATA = window.WORLD_MAP;
@@ -133,6 +136,7 @@
     streak: 0,
     bestStreakRound: 0,
     missedCodes: [],           // Países fallados o >1 intento en esta ronda
+    requeuedCodes: [],         // En modo SRS, países re-encolados una vez en la sesión
     countryResults: {},        // code -> 'first' | 'second' | 'miss'
 
     startTime: 0,
@@ -232,6 +236,15 @@
     stMastered: document.getElementById('st-mastered'),
     stRecordsTable: document.getElementById('st-records-table'),
     stHardestList: document.getElementById('st-hardest-list'),
+    stSrsMode: document.getElementById('st-srs-mode'),
+    stSrsDue: document.getElementById('st-srs-due'),
+    stSrsLearning: document.getElementById('st-srs-learning'),
+    stSrsMastered: document.getElementById('st-srs-mastered'),
+    stSrsNew: document.getElementById('st-srs-new'),
+    srsSegMastered: document.getElementById('srs-seg-mastered'),
+    srsSegLearning: document.getElementById('srs-seg-learning'),
+    srsSegDue: document.getElementById('srs-seg-due'),
+    btnStartSrs: document.getElementById('btn-start-srs'),
     btnPracticeHardest: document.getElementById('btn-practice-hardest'),
     btnResetStats: document.getElementById('btn-reset-stats')
   };
@@ -287,6 +300,115 @@
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(stats));
     } catch (_) {}
+  }
+
+  // ==================== REPETICIÓN ESPACIADA (SRS · SM-2 ADAPTATIVO) ====================
+  function loadSrs() {
+    try {
+      const raw = localStorage.getItem(SRS_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch (_) {}
+    return {};
+  }
+
+  function saveSrs(srs) {
+    try {
+      localStorage.setItem(SRS_KEY, JSON.stringify(srs));
+    } catch (_) {}
+  }
+
+  // grade: 3 = acierto a la 1.ª, 2 = acierto en 2.º-3.er intento, 0 = fallo/rendirse
+  function updateSrsCard(mode, code, grade) {
+    const srs = loadSrs();
+    if (!srs[mode]) srs[mode] = {};
+    const now = Date.now();
+    const card = srs[mode][code] || { reps: 0, intervalDays: 0, ease: 2.5, dueAt: 0, lapses: 0 };
+
+    if (grade === 3) {
+      card.reps = (card.reps || 0) + 1;
+      if (card.reps === 1) {
+        card.intervalDays = 1;
+      } else if (card.reps === 2) {
+        card.intervalDays = 3;
+      } else {
+        card.intervalDays = Math.min(180, Math.round((card.intervalDays || 3) * (card.ease || 2.5)));
+      }
+      card.ease = Math.min(2.8, +((card.ease || 2.5) + 0.08).toFixed(2));
+      card.dueAt = now + card.intervalDays * DAY_MS;
+    } else if (grade === 2) {
+      card.reps = Math.max(1, card.reps || 1);
+      card.intervalDays = 1;
+      card.ease = Math.max(1.4, +((card.ease || 2.5) - 0.15).toFixed(2));
+      card.dueAt = now + DAY_MS;
+    } else {
+      card.reps = 0;
+      card.intervalDays = 0;
+      card.lapses = (card.lapses || 0) + 1;
+      card.ease = Math.max(1.3, +((card.ease || 2.5) - 0.25).toFixed(2));
+      card.dueAt = now;
+    }
+
+    srs[mode][code] = card;
+    saveSrs(srs);
+  }
+
+  function buildSrsQueue(pool, mode, limit = SRS_SESSION_SIZE) {
+    const srs = loadSrs();
+    const modeMap = srs[mode] || {};
+    const now = Date.now();
+
+    const due = [];
+    const unseen = [];
+    const upcoming = [];
+
+    pool.forEach(c => {
+      const card = modeMap[c.code];
+      if (!card) {
+        unseen.push(c);
+      } else if (card.dueAt <= now) {
+        due.push({ country: c, overdue: now - card.dueAt, lapses: card.lapses || 0 });
+      } else {
+        upcoming.push({ country: c, dueAt: card.dueAt });
+      }
+    });
+
+    // Primero los más atrasados / más fallados
+    due.sort((a, b) => (b.lapses - a.lapses) || (b.overdue - a.overdue));
+    const selected = due.map(d => d.country).slice(0, limit);
+
+    // Completar con países nuevos si faltan hasta el límite de la sesión
+    if (selected.length < limit && unseen.length > 0) {
+      selected.push(...shuffle(unseen).slice(0, limit - selected.length));
+    }
+
+    // Si todo está al día y no quedan nuevos, adelantar los próximos en vencer
+    if (selected.length < limit && upcoming.length > 0) {
+      upcoming.sort((a, b) => a.dueAt - b.dueAt);
+      selected.push(...upcoming.map(u => u.country).slice(0, limit - selected.length));
+    }
+
+    return selected;
+  }
+
+  function getSrsBreakdown(pool, mode) {
+    const srs = loadSrs();
+    const modeMap = srs[mode] || {};
+    const now = Date.now();
+    let due = 0, learning = 0, mastered = 0, unseen = 0;
+
+    pool.forEach(c => {
+      const card = modeMap[c.code];
+      if (!card) {
+        unseen++;
+      } else if (card.dueAt <= now) {
+        due++;
+      } else if ((card.reps || 0) >= 3) {
+        mastered++;
+      } else {
+        learning++;
+      }
+    });
+    return { due, learning, mastered, unseen, total: pool.length };
   }
 
   function recordCountryOutcome(code, firstTry) {
@@ -799,10 +921,11 @@
 
     let pool;
     if (customCodes && customCodes.length > 0) {
-      pool = customCodes.map(code => COUNTRY_BY_CODE[code]).filter(Boolean);
+      pool = shuffle(customCodes.map(code => COUNTRY_BY_CODE[code]).filter(Boolean));
+    } else if (state.roundSize === 'srs') {
+      pool = buildSrsQueue(getPoolForCurrentFilter(), state.mode, SRS_SESSION_SIZE);
     } else {
-      pool = getPoolForCurrentFilter();
-      pool = shuffle(pool);
+      pool = shuffle(getPoolForCurrentFilter());
       if (state.roundSize !== 'all') {
         const limit = parseInt(state.roundSize, 10);
         if (!Number.isNaN(limit) && limit < pool.length) {
@@ -811,7 +934,7 @@
       }
     }
 
-    state.queue = shuffle(pool);
+    state.queue = pool;
     state.index = 0;
     state.tries = 0;
     state.hintLevel = 0;
@@ -822,6 +945,7 @@
     state.streak = 0;
     state.bestStreakRound = 0;
     state.missedCodes = [];
+    state.requeuedCodes = [];
     state.countryResults = {};
     state.startTime = Date.now();
 
@@ -1134,6 +1258,16 @@
     }
 
     recordCountryOutcome(target.code, firstTry);
+    const srsGrade = resultType === 'first' ? 3 : resultType === 'second' ? 2 : 0;
+    updateSrsCard(state.mode, target.code, srsGrade);
+
+    // En modo Repaso SRS, re-encolar brevemente los fallados dentro de la misma sesión para reforzar
+    if (state.roundSize === 'srs' && resultType === 'miss' && !state.requeuedCodes.includes(target.code)) {
+      state.requeuedCodes.push(target.code);
+      const insertAt = Math.min(state.queue.length, state.index + 4);
+      state.queue.splice(insertAt, 0, target);
+    }
+
     state.index++;
     updateHud();
 
@@ -1269,6 +1403,14 @@
     }
 
     recordCountryOutcome(target.code, isCorrect);
+    updateSrsCard(state.mode, target.code, isCorrect ? 3 : 0);
+
+    // En modo Repaso SRS, re-encolar brevemente los fallados dentro de la misma sesión para reforzar
+    if (state.roundSize === 'srs' && !isCorrect && !state.requeuedCodes.includes(target.code)) {
+      state.requeuedCodes.push(target.code);
+      const insertAt = Math.min(state.queue.length, state.index + 4);
+      state.queue.splice(insertAt, 0, target);
+    }
     el.quizFeedback.classList.toggle('is-correct', isCorrect);
     el.quizFeedback.classList.toggle('is-wrong', !isCorrect);
     el.quizFeedback.classList.remove('hidden');
@@ -1374,6 +1516,20 @@
     el.stBestStreak.textContent = String(stats.bestStreak || 0);
     el.stTotalCorrect.textContent = stats.totalFirstHits || 0;
     el.stMastered.textContent = `${(stats.mastered || []).length} / ${COUNTRIES.length}`;
+
+    // Desglose de Repetición Espaciada (SRS) para el modo actual
+    if (el.stSrsMode) {
+      const srsInfo = getSrsBreakdown(COUNTRIES, state.mode);
+      el.stSrsMode.textContent = MODE_LABELS[state.mode] || state.mode;
+      el.stSrsDue.textContent = String(srsInfo.due);
+      el.stSrsLearning.textContent = String(srsInfo.learning);
+      el.stSrsMastered.textContent = String(srsInfo.mastered);
+      el.stSrsNew.textContent = String(srsInfo.unseen);
+      const tot = srsInfo.total || 1;
+      el.srsSegMastered.style.width = `${(srsInfo.mastered / tot) * 100}%`;
+      el.srsSegLearning.style.width = `${(srsInfo.learning / tot) * 100}%`;
+      el.srsSegDue.style.width = `${(srsInfo.due / tot) * 100}%`;
+    }
 
     // Récords por modo/continente
     el.stRecordsTable.innerHTML = '';
@@ -1521,9 +1677,19 @@
       if (codes.length > 0) startRound(codes);
     });
 
+    if (el.btnStartSrs) {
+      el.btnStartSrs.addEventListener('click', () => {
+        state.roundSize = 'srs';
+        el.roundSize.value = 'srs';
+        el.statsModal.classList.add('hidden');
+        startRound();
+      });
+    }
+
     el.btnResetStats.addEventListener('click', () => {
-      if (confirm('¿Seguro que quieres borrar todas tus estadísticas y récords guardados?')) {
+      if (confirm('¿Seguro que quieres borrar todas tus estadísticas, récords y progreso de repetición espaciada?')) {
         localStorage.removeItem(STORAGE_KEY);
+        localStorage.removeItem(SRS_KEY);
         openStatsModal();
       }
     });

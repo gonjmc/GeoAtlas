@@ -70,6 +70,7 @@
       <label class="select-wrap" title="Número de países por partida">
         <span class="sr-only">Longitud de ronda</span>
         <select id="round-size" aria-label="Longitud de ronda">
+          <option value="srs">Repaso SRS</option>
           <option value="15">15 países</option>
           <option value="30">30 países</option>
           <option value="all" selected>Todos</option>
@@ -453,6 +454,24 @@
         <div class="stat-box stat-box-accent">
           <span class="stat-label">Países dominados</span>
           <strong id="st-mastered">0 / 197</strong>
+        </div>
+      </div>
+
+      <div class="stats-section">
+        <div class="srs-section-head">
+          <h3>Repetición espaciada · <span id="st-srs-mode">Banderas en Mapa</span></h3>
+          <button id="btn-start-srs" class="secondary-btn srs-launch-btn">Iniciar repaso SRS</button>
+        </div>
+        <div class="srs-bar" aria-hidden="true">
+          <div id="srs-seg-mastered" class="srs-seg srs-seg-mastered"></div>
+          <div id="srs-seg-learning" class="srs-seg srs-seg-learning"></div>
+          <div id="srs-seg-due" class="srs-seg srs-seg-due"></div>
+        </div>
+        <div class="srs-stats-row">
+          <span><i class="srs-dot srs-dot-due"></i> Pendientes hoy: <strong id="st-srs-due">0</strong></span>
+          <span><i class="srs-dot srs-dot-learning"></i> Aprendiendo: <strong id="st-srs-learning">0</strong></span>
+          <span><i class="srs-dot srs-dot-mastered"></i> Consolidados: <strong id="st-srs-mastered">0</strong></span>
+          <span><i class="srs-dot srs-dot-new"></i> Nuevos: <strong id="st-srs-new">197</strong></span>
         </div>
       </div>
 
