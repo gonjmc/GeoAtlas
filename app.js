@@ -265,8 +265,15 @@
   const countryTileGroups = [];
   const microTileGroups = [];
   const tileVisibilityCache = [true, true, true];
+  const OVERSCAN = 0.25;
+  const OVERSCAN_COMMIT_RATIO = 0.21;
   let pendingVbRaf = null;
+  let pendingPanRaf = null;
+  let pendingResizeRaf = null;
+  let dragPanX = 0;
+  let dragPanY = 0;
   let lastZoomW = -1;
+  let lastPxUnit = -1;
   let lastLodFar = null;
 
   // ==================== UTILIDADES ====================
@@ -654,15 +661,9 @@
       el.landSilhouette.appendChild(silFrag);
     }
 
-    // 1. Tierras decorativas (Groenlandia, territorios no soberanos)
-    const decorFrag = document.createDocumentFragment();
-    MAP_DATA.decor.forEach(d => {
-      const p = document.createElementNS(SVG_NS, 'path');
-      p.setAttribute('d', d);
-      p.setAttribute('class', 'land-decor');
-      decorFrag.appendChild(p);
-    });
-    el.layerDecor.appendChild(decorFrag);
+    // 1. Tierras decorativas (Groenlandia, territorios no soberanos):
+    // Ya se pintan con --land-decor y costa grabada en #layer-coastline (.coast-and-land),
+    // por lo que omitimos duplicar los 40 paths (120 en 3 tiles) en #layer-decor.
 
     // 2. Polígonos de países jugables (3 copias horizontales para arrastre infinito sin cortes)
     const TILE_OFFSETS = [-MAP_DATA.width, 0, MAP_DATA.width];
@@ -756,13 +757,15 @@
         if (hasPoly) {
           const p = svgPathsByCode[c.code] && svgPathsByCode[c.code][tileIdx];
           g.addEventListener('pointerenter', () => {
-            if (p) p.classList.add('is-hovered');
+            if (!state.isDragging && p) p.classList.add('is-hovered');
           });
           g.addEventListener('pointerleave', () => {
             if (p) p.classList.remove('is-hovered');
           });
           if (p) {
-            p.addEventListener('pointerenter', () => g.classList.add('is-hovered'));
+            p.addEventListener('pointerenter', () => {
+              if (!state.isDragging) g.classList.add('is-hovered');
+            });
             p.addEventListener('pointerleave', () => g.classList.remove('is-hovered'));
           }
         }
@@ -779,12 +782,58 @@
     setupMapInteractions();
   }
 
+  function getMapMetrics() {
+    const rect = el.mapContainer.getBoundingClientRect();
+    const rectW = rect.width || window.innerWidth || 1000;
+    const rectH = rect.height || window.innerHeight || 600;
+    // preserveAspectRatio="xMidYMid meet" usa la escala mínima entre X e Y
+    const pxPerUnit = Math.min(rectW / state.vb.w, rectH / state.vb.h) || 1;
+    return { rect, rectW, rectH, pxPerUnit };
+  }
+
   function scheduleViewBox() {
     if (pendingVbRaf !== null) return;
     pendingVbRaf = requestAnimationFrame(() => {
       pendingVbRaf = null;
       applyViewBox();
     });
+  }
+
+  function scheduleDragTransform() {
+    if (pendingPanRaf !== null) return;
+    pendingPanRaf = requestAnimationFrame(() => {
+      pendingPanRaf = null;
+      el.svg.style.transform = `translate3d(${dragPanX.toFixed(1)}px, ${dragPanY.toFixed(1)}px, 0)`;
+    });
+  }
+
+  function commitDragPan(nextClientX, nextClientY) {
+    if (pendingPanRaf !== null) {
+      cancelAnimationFrame(pendingPanRaf);
+      pendingPanRaf = null;
+    }
+    if (dragPanX === 0 && dragPanY === 0) return;
+
+    const pxPerUnit = state.dragStart.pxPerUnit || getMapMetrics().pxPerUnit;
+    state.vb = clampViewBox({
+      x: state.vb.x - dragPanX / pxPerUnit,
+      y: state.vb.y - dragPanY / pxPerUnit,
+      w: state.vb.w,
+      h: state.vb.h
+    });
+
+    dragPanX = 0;
+    dragPanY = 0;
+    el.svg.style.transform = 'translate3d(0, 0, 0)';
+
+    if (nextClientX !== undefined && nextClientY !== undefined) {
+      state.dragStart.x = nextClientX;
+      state.dragStart.y = nextClientY;
+      state.dragStart.vbX = state.vb.x;
+      state.dragStart.vbY = state.vb.y;
+    }
+
+    applyViewBox();
   }
 
   function updateTileCulling(vx, vw) {
@@ -807,15 +856,40 @@
     }
   }
 
-  function applyViewBox() {
+  function applyViewBox(forceScaleUpdate = false) {
     const { x, y, w, h } = state.vb;
-    el.svg.setAttribute('viewBox', `${x.toFixed(2)} ${y.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)}`);
+    const ovX = x - w * OVERSCAN;
+    const ovY = y - h * OVERSCAN;
+    const ovW = w * (1 + OVERSCAN * 2);
+    const ovH = h * (1 + OVERSCAN * 2);
+    el.svg.setAttribute('viewBox', `${ovX.toFixed(2)} ${ovY.toFixed(2)} ${ovW.toFixed(2)} ${ovH.toFixed(2)}`);
 
-    // Culling horizontal: oculta tiles fuera de pantalla (-66% geometría en zoom)
-    updateTileCulling(x, w);
+    // Culling horizontal sobre el área con overscan: oculta tiles fuera de pantalla
+    updateTileCulling(ovX, ovW);
 
-    // Solo recalcular escala de microestados, tramado y LOD cuando el zoom cambie >2% (0 coste en pan puro)
-    if (lastZoomW > 0 && Math.abs(w - lastZoomW) / lastZoomW < 0.02) {
+    const { pxPerUnit } = getMapMetrics();
+    const svgPerPx = 1 / pxPerUnit;
+    const pxChanged = forceScaleUpdate || lastPxUnit <= 0 || Math.abs(svgPerPx - lastPxUnit) / lastPxUnit >= 0.015;
+    const zoomChanged = forceScaleUpdate || lastZoomW <= 0 || Math.abs(w - lastZoomW) / lastZoomW >= 0.02;
+
+    // En pan puro (sin cambio de zoom ni de ventana): 0 escrituras de estilos/CSS vars
+    if (!pxChanged && !zoomChanged) {
+      return;
+    }
+
+    if (pxChanged) {
+      lastPxUnit = svgPerPx;
+      // 1 CSS var en #world-svg sustituye vector-effect: non-scaling-stroke en 1,400+ paths (permite caché GPU)
+      el.svg.style.setProperty('--px', svgPerPx.toFixed(4));
+      if (el.layerBorders) {
+        const d1 = (4.5 * svgPerPx).toFixed(2);
+        const d2 = (2.0 * svgPerPx).toFixed(2);
+        const d3 = (1.1 * svgPerPx).toFixed(2);
+        el.layerBorders.style.strokeDasharray = `${d1} ${d2} ${d3} ${d2}`;
+      }
+    }
+
+    if (!zoomChanged) {
       return;
     }
     lastZoomW = w;
@@ -856,31 +930,38 @@
     const minW = 95;
     const maxW = MAP_DATA.width;
     const aspect = MAP_DATA.height / MAP_DATA.width;
-    let w = Math.max(minW, Math.min(maxW, vb.w));
-    let h = w * aspect;
-    // Arrastre horizontal infinito (envuelve suavemente módulo el ancho del mundo)
-    let x = wrapWorldX(vb.x);
-    let y = Math.max(-30, Math.min(MAP_DATA.height - h + 30, vb.y));
+    const w = Math.max(minW, Math.min(maxW, vb.w));
+    const h = w * aspect;
+    // Envolver el centro horizontal en [0, W) garantiza que el overscan 150% siempre cae dentro de [-W, 2W]
+    const cx = wrapWorldX(vb.x + w * 0.5);
+    const x = cx - w * 0.5;
+    const y = Math.max(-30, Math.min(MAP_DATA.height - h + 30, vb.y));
     return { x, y, w, h };
   }
 
   function animateViewBox(targetVb, durationMs = 420) {
+    if (dragPanX !== 0 || dragPanY !== 0) commitDragPan();
     if (state.animFrame) cancelAnimationFrame(state.animFrame);
     const startVb = { ...state.vb };
     const endVb = clampViewBox(targetVb);
     const W = MAP_DATA.width;
-    let dx = endVb.x - startVb.x;
-    if (dx > W / 2) dx -= W;
-    if (dx < -W / 2) dx += W;
+    const startCx = startVb.x + startVb.w * 0.5;
+    const endCx = endVb.x + endVb.w * 0.5;
+    let dcx = endCx - startCx;
+    if (dcx > W / 2) dcx -= W;
+    if (dcx < -W / 2) dcx += W;
     const t0 = performance.now();
 
     function step(now) {
       const t = Math.min(1, (now - t0) / durationMs);
       const ease = 1 - Math.pow(1 - t, 3);
-      state.vb.x = wrapWorldX(startVb.x + dx * ease);
+      const curW = startVb.w + (endVb.w - startVb.w) * ease;
+      const curH = startVb.h + (endVb.h - startVb.h) * ease;
+      const curCx = wrapWorldX(startCx + dcx * ease);
+      state.vb.x = curCx - curW * 0.5;
       state.vb.y = startVb.y + (endVb.y - startVb.y) * ease;
-      state.vb.w = startVb.w + (endVb.w - startVb.w) * ease;
-      state.vb.h = startVb.h + (endVb.h - startVb.h) * ease;
+      state.vb.w = curW;
+      state.vb.h = curH;
       applyViewBox();
       if (t < 1) {
         state.animFrame = requestAnimationFrame(step);
@@ -941,25 +1022,34 @@
   }
 
   function zoomByFactor(factor, clientX, clientY) {
+    if (dragPanX !== 0 || dragPanY !== 0) commitDragPan();
     if (state.animFrame) {
       cancelAnimationFrame(state.animFrame);
       state.animFrame = null;
     }
-    const rect = el.svg.getBoundingClientRect();
-    const relX = clientX !== undefined ? (clientX - rect.left) / rect.width : 0.5;
-    const relY = clientY !== undefined ? (clientY - rect.top) / rect.height : 0.5;
 
-    const newW = state.vb.w * factor;
+    const oldW = state.vb.w;
     const aspect = MAP_DATA.height / MAP_DATA.width;
-    const clampedW = Math.max(95, Math.min(MAP_DATA.width, newW));
+    const clampedW = Math.max(95, Math.min(MAP_DATA.width, oldW * factor));
     const clampedH = clampedW * aspect;
+    const ratio = clampedW / oldW;
 
-    const dx = (state.vb.w - clampedW) * relX;
-    const dy = (state.vb.h - clampedH) * relY;
+    let newX;
+    let newY;
+    if (clientX !== undefined && clientY !== undefined) {
+      const anchor = clientToSvgCoords(clientX, clientY);
+      newX = anchor.x - (anchor.x - state.vb.x) * ratio;
+      newY = anchor.y - (anchor.y - state.vb.y) * ratio;
+    } else {
+      const cx = state.vb.x + oldW * 0.5;
+      const cy = state.vb.y + state.vb.h * 0.5;
+      newX = cx - clampedW * 0.5;
+      newY = cy - clampedH * 0.5;
+    }
 
     state.vb = clampViewBox({
-      x: state.vb.x + dx,
-      y: state.vb.y + dy,
+      x: newX,
+      y: newY,
       w: clampedW,
       h: clampedH
     });
@@ -967,14 +1057,14 @@
   }
 
   function setupMapInteractions() {
-    // Rueda de ratón para zoom hacia el cursor
+    // Rueda de ratón para zoom hacia el cursor (coalescido en rAF)
     el.mapContainer.addEventListener('wheel', e => {
       e.preventDefault();
       const factor = e.deltaY < 0 ? 0.82 : 1.22;
       zoomByFactor(factor, e.clientX, e.clientY);
     }, { passive: false });
 
-    // Arrastrar para mover (pan)
+    // Arrastrar para mover (pan 100% GPU con translate3d + commit en bordes de overscan)
     el.mapContainer.addEventListener('pointerdown', e => {
       if (e.button !== 0) return;
       if (
@@ -983,47 +1073,76 @@
         e.target.closest('.map-controls') ||
         e.target.closest('.map-legend')
       ) return;
-      const rect = el.svg.getBoundingClientRect();
+      if (state.animFrame) {
+        cancelAnimationFrame(state.animFrame);
+        state.animFrame = null;
+      }
+      const { rectW, rectH, pxPerUnit } = getMapMetrics();
       state.isDragging = true;
       state.dragMoved = false;
+      dragPanX = 0;
+      dragPanY = 0;
       state.dragStart = {
         x: e.clientX,
         y: e.clientY,
         vbX: state.vb.x,
         vbY: state.vb.y,
-        rectW: rect.width || 1,
-        rectH: rect.height || 1
+        rectW,
+        rectH,
+        pxPerUnit
       };
-      el.mapContainer.classList.add('dragging');
     });
 
     window.addEventListener('pointermove', e => {
       if (!state.isDragging) return;
       const dxPx = e.clientX - state.dragStart.x;
       const dyPx = e.clientY - state.dragStart.y;
-      if (Math.abs(dxPx) > 5 || Math.abs(dyPx) > 5) {
+      if (!state.dragMoved) {
+        if (Math.abs(dxPx) <= 4 && Math.abs(dyPx) <= 4) return;
         state.dragMoved = true;
+        el.mapContainer.classList.add('dragging');
       }
-      if (!state.dragMoved) return;
 
-      const scaleX = state.vb.w / state.dragStart.rectW;
-      const scaleY = state.vb.h / state.dragStart.rectH;
+      const pxPerUnit = state.dragStart.pxPerUnit;
+      const minY = -30;
+      const maxY = MAP_DATA.height - state.vb.h + 30;
+      const desiredY = state.dragStart.vbY - dyPx / pxPerUnit;
+      const clampedY = Math.max(minY, Math.min(maxY, desiredY));
 
-      state.vb = clampViewBox({
-        x: state.dragStart.vbX - dxPx * scaleX,
-        y: state.dragStart.vbY - dyPx * scaleY,
-        w: state.vb.w,
-        h: state.vb.h
-      });
-      scheduleViewBox();
+      dragPanX = dxPx;
+      dragPanY = (state.dragStart.vbY - clampedY) * pxPerUnit;
+
+      // Si nos acercamos al borde del overscan (21% del viewport), hacer commit instantáneo y seguir en GPU
+      if (
+        Math.abs(dragPanX) >= state.dragStart.rectW * OVERSCAN_COMMIT_RATIO ||
+        Math.abs(dragPanY) >= state.dragStart.rectH * OVERSCAN_COMMIT_RATIO
+      ) {
+        commitDragPan(e.clientX, e.clientY);
+        return;
+      }
+
+      scheduleDragTransform();
     });
 
-    window.addEventListener('pointerup', () => {
+    const finishDrag = () => {
       if (!state.isDragging) return;
       state.isDragging = false;
+      commitDragPan();
       el.mapContainer.classList.remove('dragging');
       // Restablecer dragMoved tras el ciclo de clic
       setTimeout(() => { state.dragMoved = false; }, 30);
+    };
+
+    window.addEventListener('pointerup', finishDrag);
+    window.addEventListener('pointercancel', finishDrag);
+
+    // Recalcular grosor de trazo (--px) al redimensionar la ventana
+    window.addEventListener('resize', () => {
+      if (pendingResizeRaf !== null) return;
+      pendingResizeRaf = requestAnimationFrame(() => {
+        pendingResizeRaf = null;
+        applyViewBox(true);
+      });
     });
 
     // Clic en país o microestado (delegación en el SVG)
@@ -1213,10 +1332,10 @@
       const svgPt = pt.matrixTransform(ctm.inverse());
       return { x: svgPt.x, y: svgPt.y };
     }
-    const rect = el.svg.getBoundingClientRect();
+    const rect = el.mapContainer.getBoundingClientRect();
     return {
-      x: state.vb.x + ((clientX - rect.left) / rect.width) * state.vb.w,
-      y: state.vb.y + ((clientY - rect.top) / rect.height) * state.vb.h
+      x: state.vb.x + ((clientX - rect.left) / (rect.width || 1)) * state.vb.w,
+      y: state.vb.y + ((clientY - rect.top) / (rect.height || 1)) * state.vb.h
     };
   }
 

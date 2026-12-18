@@ -640,6 +640,7 @@ select:focus-visible {
   background:
     radial-gradient(ellipse 80% 72% at 50% 45%, var(--ocean-center) 0%, var(--ocean-bg) 60%, var(--ocean-edge) 100%);
   overflow: hidden;
+  contain: layout style paint;
   cursor: var(--cursor-map-pan);
 }
 
@@ -684,17 +685,26 @@ select:focus-visible {
   cursor: grabbing !important;
 }
 
-#world-svg {
-  position: relative;
-  z-index: 2;
-  width: 100%;
-  height: 100%;
-  display: block;
+/* Desactivar hit-testing SVG y :hover sobre los 700+ polígonos durante el arrastre */
+.map-container.dragging #world-svg {
+  pointer-events: none;
+  will-change: transform;
 }
 
-/* Capas cartográficas grabadas */
+/* Overscan simétrico 150%×150% centrado (-25%): permite pan 100% GPU con translate3d sin repintar SVG */
+#world-svg {
+  position: absolute;
+  top: -25%;
+  left: -25%;
+  z-index: 2;
+  width: 150%;
+  height: 150%;
+  display: block;
+  transform: translate3d(0, 0, 0);
+}
+
+/* Capas cartográficas grabadas (sin vector-effect: non-scaling-stroke para permitir caché GPU en Skia) */
 .silhouette-shape {
-  vector-effect: non-scaling-stroke;
   stroke-linejoin: round;
   stroke-linecap: round;
 }
@@ -709,18 +719,18 @@ select:focus-visible {
   pointer-events: none;
 }
 
-/* Batimetría costera en doble banda no escalable: siempre fina y definida incluso a 10× de zoom */
+/* Batimetría costera escalada mediante --px (actualizado solo al cambiar zoom/resize) */
 .bathymetry-outer {
   fill: none;
   stroke: var(--coastal-halo-outer);
-  stroke-width: 9px;
+  stroke-width: calc(9 * var(--px, 1));
   stroke-opacity: 0.42;
 }
 
 .bathymetry-inner {
   fill: none;
   stroke: var(--coastal-halo);
-  stroke-width: 4.2px;
+  stroke-width: calc(4.2 * var(--px, 1));
   stroke-opacity: var(--coastal-halo-opacity);
 }
 
@@ -728,7 +738,7 @@ select:focus-visible {
 .coast-relief-shadow {
   fill: none;
   stroke: rgba(34, 28, 20, 0.14);
-  stroke-width: 2.8px;
+  stroke-width: calc(2.8 * var(--px, 1));
 }
 
 [data-theme="dark"] .coast-relief-shadow {
@@ -738,14 +748,14 @@ select:focus-visible {
 .coast-ink-outline {
   fill: none;
   stroke: var(--coast-stroke);
-  stroke-width: 1.85px;
+  stroke-width: calc(1.85 * var(--px, 1));
 }
 
 /* Costa grabada + relleno opaco unificados en 1 sola pasada (ahorra 3× geometría) */
 .coast-and-land {
   fill: var(--land-decor);
   stroke: var(--coast-stroke);
-  stroke-width: 1.85px;
+  stroke-width: calc(1.85 * var(--px, 1));
   paint-order: stroke fill;
 }
 
@@ -754,26 +764,27 @@ select:focus-visible {
   display: none;
 }
 
+#world-svg.lod-far #layer-borders {
+  stroke-dasharray: none !important;
+}
+
 #world-svg.lod-far .border-line {
-  stroke-dasharray: none;
-  stroke-width: 0.65px;
+  stroke-width: calc(0.65 * var(--px, 1));
 }
 
 /* Polígonos del mapa */
 .land-decor {
   fill: var(--land-decor);
   stroke: var(--land-decor);
-  stroke-width: 0.3px;
-  vector-effect: non-scaling-stroke;
+  stroke-width: calc(0.3 * var(--px, 1));
   pointer-events: none;
 }
 
 .country-path {
   fill: var(--land-fill);
   stroke: var(--land-fill);
-  stroke-width: 0.3px;
+  stroke-width: calc(0.3 * var(--px, 1));
   stroke-linejoin: round;
-  vector-effect: non-scaling-stroke;
   cursor: var(--cursor-map-aim);
 }
 
@@ -781,7 +792,7 @@ select:focus-visible {
 .country-path.is-hovered {
   fill: var(--land-hover);
   stroke: var(--land-hover-stroke);
-  stroke-width: 1.25px;
+  stroke-width: calc(1.25 * var(--px, 1));
 }
 
 /* Clases de paleta política del atlas (deterministas por país) */
@@ -810,26 +821,26 @@ select:focus-visible {
 .country-path.state-second {
   fill: var(--atlas-fill, var(--state-first));
   stroke: var(--atlas-fill, var(--state-first));
-  stroke-width: 0.35px;
+  stroke-width: calc(0.35 * var(--px, 1));
 }
 
 .country-path.state-miss {
   fill: url(#miss-hatch);
   stroke: var(--state-miss-stroke);
-  stroke-width: 0.45px;
+  stroke-width: calc(0.45 * var(--px, 1));
 }
 
 .country-path.state-reveal {
   fill: var(--state-reveal);
   stroke: var(--paper-raised);
-  stroke-width: 1.8px;
+  stroke-width: calc(1.8 * var(--px, 1));
   animation: pulseCountry 0.95s ease-in-out infinite;
 }
 
 .country-path.state-flash {
   fill: var(--state-flash) !important;
   stroke: var(--state-miss-stroke) !important;
-  stroke-width: 1.2px !important;
+  stroke-width: calc(1.2 * var(--px, 1)) !important;
 }
 
 .country-path.dimmed {
@@ -842,20 +853,17 @@ select:focus-visible {
   fill: var(--lake-fill);
   fill-rule: evenodd;
   stroke: var(--lake-stroke);
-  stroke-width: 0.5px;
+  stroke-width: calc(0.5 * var(--px, 1));
   stroke-linejoin: round;
-  vector-effect: non-scaling-stroke;
 }
 
-/* Fronteras terrestres interiores en trazo punto-raya grabada */
+/* Fronteras terrestres interiores en trazo punto-raya grabada (dasharray heredado desde #layer-borders) */
 .border-line {
   fill: none;
   stroke: var(--border-stroke);
-  stroke-width: 0.88px;
-  stroke-dasharray: 4.5 2 1.1 2;
+  stroke-width: calc(0.88 * var(--px, 1));
   stroke-linecap: round;
   stroke-linejoin: round;
-  vector-effect: non-scaling-stroke;
 }
 
 /* Microestados e islas pequeñas (anillo continuo estilo lupa grabada) */
@@ -879,8 +887,7 @@ select:focus-visible {
   r: var(--micro-ring-r, 3.45);
   fill: none;
   stroke: var(--micro-ring-sheen);
-  stroke-width: 2.3px;
-  vector-effect: non-scaling-stroke;
+  stroke-width: calc(2.3 * var(--px, 1));
   pointer-events: none;
 }
 
@@ -888,8 +895,7 @@ select:focus-visible {
   r: var(--micro-ring-r, 3.45);
   fill: transparent;
   stroke: var(--micro-ring-stroke);
-  stroke-width: 1.05px;
-  vector-effect: non-scaling-stroke;
+  stroke-width: calc(1.05 * var(--px, 1));
   pointer-events: none;
 }
 
@@ -897,8 +903,7 @@ select:focus-visible {
   r: var(--micro-core-r, 1.05);
   fill: var(--land-fill);
   stroke: var(--land-stroke);
-  stroke-width: 0.72px;
-  vector-effect: non-scaling-stroke;
+  stroke-width: calc(0.72 * var(--px, 1));
   pointer-events: none;
 }
 
@@ -912,7 +917,7 @@ select:focus-visible {
   fill: var(--micro-hover-fill);
   fill-opacity: 1;
   stroke: var(--land-hover-stroke);
-  stroke-width: 1.45px;
+  stroke-width: calc(1.45 * var(--px, 1));
   opacity: 1;
 }
 
@@ -920,7 +925,7 @@ select:focus-visible {
 .micro-marker.is-hovered .micro-core {
   fill: var(--land-hover);
   stroke: var(--land-hover-stroke);
-  stroke-width: 1px;
+  stroke-width: calc(1 * var(--px, 1));
 }
 
 /* Estados de resultado */
@@ -929,7 +934,7 @@ select:focus-visible {
   fill: var(--atlas-fill, var(--state-first));
   fill-opacity: 0.28;
   stroke: var(--atlas-stroke, var(--state-first-stroke));
-  stroke-width: 1.3px;
+  stroke-width: calc(1.3 * var(--px, 1));
   opacity: 1;
 }
 
@@ -943,7 +948,7 @@ select:focus-visible {
   fill: var(--state-miss);
   fill-opacity: 0.22;
   stroke: var(--state-miss-stroke);
-  stroke-width: 1.25px;
+  stroke-width: calc(1.25 * var(--px, 1));
   opacity: 1;
 }
 
@@ -956,7 +961,7 @@ select:focus-visible {
   fill: var(--state-reveal);
   fill-opacity: 0.26;
   stroke: var(--state-reveal);
-  stroke-width: 1.65px;
+  stroke-width: calc(1.65 * var(--px, 1));
   opacity: 1;
   animation: pulseCountry 0.95s ease-in-out infinite;
 }
@@ -964,7 +969,7 @@ select:focus-visible {
 .micro-marker.state-reveal .micro-core {
   fill: var(--state-reveal);
   stroke: var(--paper-raised);
-  stroke-width: 1.2px;
+  stroke-width: calc(1.2 * var(--px, 1));
   animation: pulseCountry 0.95s ease-in-out infinite;
 }
 
@@ -972,7 +977,7 @@ select:focus-visible {
   fill: var(--state-flash) !important;
   fill-opacity: 0.36 !important;
   stroke: var(--state-miss-stroke) !important;
-  stroke-width: 1.5px;
+  stroke-width: calc(1.5 * var(--px, 1));
   opacity: 1;
 }
 
