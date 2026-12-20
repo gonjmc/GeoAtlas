@@ -22,8 +22,10 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- ==================== ISLA SUPERIOR IZQUIERDA: MARCA + MODOS ==================== -->
-    <header class="hud-island hud-top-left" aria-label="Navegación principal">
+    <!-- ==================== BARRA SUPERIOR UNIFICADA (SIN SOLAPAMIENTOS) ==================== -->
+    <div class="hud-top-bar" id="hud-top-bar">
+      <!-- ==================== ISLA SUPERIOR IZQUIERDA: MARCA + MODOS ==================== -->
+      <header class="hud-island hud-top-left" aria-label="Navegación principal">
       <div class="brand">
         <span class="brand-icon" aria-hidden="true">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
@@ -126,6 +128,7 @@
         </span>
       </button>
     </div>
+    </div>
 
     <!-- ==================== ESCENARIO FULL-BLEED ==================== -->
     <main class="main-stage">
@@ -155,7 +158,7 @@
               </div>
 
               <div class="prompt-actions">
-                <button id="btn-hint" class="ghost-btn" title="Mostrar pista">
+                <button id="btn-hint" class="ghost-btn" title="Mostrar pista" aria-label="Mostrar pista">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M9 18h6"></path>
                     <path d="M10 22h4"></path>
@@ -163,7 +166,7 @@
                   </svg>
                   <span>Pista</span>
                 </button>
-                <button id="btn-skip" class="ghost-btn" title="Mostrar respuesta y pasar">
+                <button id="btn-skip" class="ghost-btn" title="Mostrar respuesta y pasar" aria-label="Mostrar respuesta y pasar">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M5 12h14"></path>
                     <path d="M13 6l6 6-6 6"></path>
@@ -279,8 +282,8 @@
 
       <!-- ==================== VISTA QUIZ CAPITALES (4 OPCIONES) ==================== -->
       <section id="quiz-view" class="stage-view hidden">
-        <div id="quiz-toast" class="map-toast quiz-toast hidden" role="status" aria-live="polite"></div>
         <div class="quiz-shell">
+          <div id="quiz-toast" class="map-toast quiz-toast hidden" role="status" aria-live="polite"></div>
           <div class="quiz-card">
             <div class="quiz-card-header">
               <div class="quiz-direction-toggle" role="group" aria-label="Dirección del quiz">

@@ -2146,9 +2146,49 @@
     });
   }
 
+  // ==================== SINCRONIZACIÓN RESPONSIVA DEL HUD ====================
+  function initHudLayoutSync() {
+    const topBar = document.getElementById('hud-top-bar');
+    const bottomDock = document.querySelector('.hud-bottom-dock');
+    const root = document.documentElement;
+    if (!topBar && !bottomDock) return;
+
+    let rafId = 0;
+    const sync = () => {
+      rafId = 0;
+      if (topBar) {
+        const bottom = Math.ceil(topBar.getBoundingClientRect().bottom);
+        if (bottom > 0) root.style.setProperty('--hud-top-offset', `${bottom}px`);
+      }
+      if (bottomDock) {
+        const height = Math.ceil(bottomDock.getBoundingClientRect().height);
+        if (height > 0) root.style.setProperty('--hud-bottom-h', `${height}px`);
+      }
+    };
+
+    const scheduleSync = () => {
+      if (!rafId) rafId = requestAnimationFrame(sync);
+    };
+
+    sync();
+    window.addEventListener('resize', scheduleSync, { passive: true });
+    window.addEventListener('orientationchange', scheduleSync, { passive: true });
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(scheduleSync);
+      if (topBar) ro.observe(topBar);
+      if (bottomDock) ro.observe(bottomDock);
+    }
+
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(scheduleSync).catch(() => {});
+    }
+  }
+
   // ==================== ARRANQUE ====================
   initTheme();
   initSound();
+  initHudLayoutSync();
   buildMap();
   bindEvents();
   startRound();
