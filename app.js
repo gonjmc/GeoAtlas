@@ -642,6 +642,10 @@
 
   function applyTheme(theme) {
     document.documentElement.setAttribute('data-theme', theme);
+    const metaTheme = document.getElementById('meta-theme-color');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'dark' ? '#1B1A18' : '#FBF8F1');
+    }
     try { localStorage.setItem(THEME_KEY, theme); } catch (_) {}
   }
 
@@ -910,7 +914,9 @@
     }
 
     // 1 escritura de CSS Custom Properties en vez de 180 mutaciones DOM
-    const hitR = Math.max(1.2, Math.min(5.8, 5.5 / Math.pow(zoomFactor, 0.70)));
+    const isTouch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+    const touchBoost = isTouch ? 1.35 : 1;
+    const hitR = Math.max(1.2, Math.min(7.8, (5.5 * touchBoost) / Math.pow(zoomFactor, 0.70)));
     const hitRPoly = Math.max(1.05, hitR * 0.85);
     const ringR = Math.max(1.18, Math.min(3.5, 3.45 / Math.pow(zoomFactor, 0.56)));
     const coreR = Math.max(0.45, Math.min(1.1, 1.05 / Math.pow(zoomFactor, 0.50)));
@@ -1064,9 +1070,39 @@
       zoomByFactor(factor, e.clientX, e.clientY);
     }, { passive: false });
 
-    // Arrastrar para mover (pan 100% GPU con translate3d + commit en bordes de overscan)
+    // Soporte multitáctil: 1 dedo = pan 100% GPU con translate3d; 2 dedos = pinch-to-zoom fluido
+    const activePointers = new Map();
+    let pinchState = null;
+
+    function getPinchMetrics() {
+      const pts = Array.from(activePointers.values());
+      const dx = pts[1].x - pts[0].x;
+      const dy = pts[1].y - pts[0].y;
+      return {
+        dist: Math.hypot(dx, dy) || 1,
+        midX: (pts[0].x + pts[1].x) / 2,
+        midY: (pts[0].y + pts[1].y) / 2
+      };
+    }
+
+    function beginSingleDrag(clientX, clientY) {
+      const { rectW, rectH, pxPerUnit } = getMapMetrics();
+      state.isDragging = true;
+      dragPanX = 0;
+      dragPanY = 0;
+      state.dragStart = {
+        x: clientX,
+        y: clientY,
+        vbX: state.vb.x,
+        vbY: state.vb.y,
+        rectW,
+        rectH,
+        pxPerUnit
+      };
+    }
+
     el.mapContainer.addEventListener('pointerdown', e => {
-      if (e.button !== 0) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
       if (
         e.target.closest('.hud-island') ||
         e.target.closest('.floating-prompt') ||
@@ -1077,24 +1113,63 @@
         cancelAnimationFrame(state.animFrame);
         state.animFrame = null;
       }
-      const { rectW, rectH, pxPerUnit } = getMapMetrics();
-      state.isDragging = true;
-      state.dragMoved = false;
-      dragPanX = 0;
-      dragPanY = 0;
-      state.dragStart = {
-        x: e.clientX,
-        y: e.clientY,
-        vbX: state.vb.x,
-        vbY: state.vb.y,
-        rectW,
-        rectH,
-        pxPerUnit
-      };
+
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (activePointers.size === 1) {
+        state.dragMoved = false;
+        pinchState = null;
+        beginSingleDrag(e.clientX, e.clientY);
+      } else if (activePointers.size === 2) {
+        // Transición limpia de pan de 1 dedo a pinch-to-zoom de 2 dedos
+        if (state.isDragging) {
+          commitDragPan();
+          state.isDragging = false;
+        }
+        state.dragMoved = true;
+        el.mapContainer.classList.add('dragging');
+        const m = getPinchMetrics();
+        pinchState = {
+          lastDist: m.dist,
+          lastMidX: m.midX,
+          lastMidY: m.midY
+        };
+      }
     });
 
     window.addEventListener('pointermove', e => {
-      if (!state.isDragging) return;
+      if (!activePointers.has(e.pointerId)) return;
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      // Pinch-to-zoom con 2 dedos (anclado al punto medio exacto entre los dedos)
+      if (activePointers.size === 2 && pinchState) {
+        const m = getPinchMetrics();
+        const factor = pinchState.lastDist / m.dist;
+        const panDx = m.midX - pinchState.lastMidX;
+        const panDy = m.midY - pinchState.lastMidY;
+
+        if (Math.abs(panDx) > 0.2 || Math.abs(panDy) > 0.2) {
+          const { pxPerUnit } = getMapMetrics();
+          state.vb = clampViewBox({
+            x: state.vb.x - panDx / pxPerUnit,
+            y: state.vb.y - panDy / pxPerUnit,
+            w: state.vb.w,
+            h: state.vb.h
+          });
+        }
+        if (Math.abs(factor - 1) > 0.002) {
+          zoomByFactor(factor, m.midX, m.midY);
+        } else {
+          scheduleViewBox();
+        }
+
+        pinchState.lastDist = m.dist;
+        pinchState.lastMidX = m.midX;
+        pinchState.lastMidY = m.midY;
+        return;
+      }
+
+      if (!state.isDragging || activePointers.size !== 1) return;
       const dxPx = e.clientX - state.dragStart.x;
       const dyPx = e.clientY - state.dragStart.y;
       if (!state.dragMoved) {
@@ -1124,13 +1199,32 @@
       scheduleDragTransform();
     });
 
-    const finishDrag = () => {
-      if (!state.isDragging) return;
-      state.isDragging = false;
-      commitDragPan();
+    const finishDrag = e => {
+      if (e && activePointers.has(e.pointerId)) {
+        activePointers.delete(e.pointerId);
+      } else if (!e) {
+        activePointers.clear();
+      }
+
+      // Si soltamos 1 de los 2 dedos del pinch, continuar suavemente con el dedo restante sin disparar clic
+      if (activePointers.size === 1 && pinchState) {
+        pinchState = null;
+        const remaining = Array.from(activePointers.values())[0];
+        beginSingleDrag(remaining.x, remaining.y);
+        state.dragMoved = true;
+        return;
+      }
+
+      if (activePointers.size > 0) return;
+
+      pinchState = null;
+      if (state.isDragging) {
+        state.isDragging = false;
+        commitDragPan();
+      }
       el.mapContainer.classList.remove('dragging');
       // Restablecer dragMoved tras el ciclo de clic
-      setTimeout(() => { state.dragMoved = false; }, 30);
+      setTimeout(() => { state.dragMoved = false; }, 40);
     };
 
     window.addEventListener('pointerup', finishDrag);

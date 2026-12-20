@@ -1,0 +1,19 @@
+{
+  "name": "GeoAtlas — Banderas y Capitales del Mundo",
+  "short_name": "GeoAtlas",
+  "description": "Juego interactivo de geografía con los 197 países del mundo, mapamundi grabado y repetición espaciada.",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#B4C6CF",
+  "theme_color": "#FBF8F1",
+  "lang": "es",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

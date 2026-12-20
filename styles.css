@@ -186,13 +186,22 @@
 
 html, body {
   height: 100%;
+  height: 100dvh;
   font-family: var(--font-sans);
   background: var(--paper-alt);
   color: var(--ink);
   overflow: hidden;
+  overscroll-behavior: none;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+button,
+select {
+  touch-action: manipulation;
 }
 
 .hidden {
@@ -640,6 +649,8 @@ select:focus-visible {
   background:
     radial-gradient(ellipse 80% 72% at 50% 45%, var(--ocean-center) 0%, var(--ocean-bg) 60%, var(--ocean-edge) 100%);
   overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
   contain: layout style paint;
   cursor: var(--cursor-map-pan);
 }
@@ -2044,8 +2055,8 @@ select:focus-visible {
 
 @media (max-width: 780px) {
   .hud-top-left {
-    top: 10px;
-    left: 10px;
+    top: calc(10px + env(safe-area-inset-top, 0px));
+    left: calc(10px + env(safe-area-inset-left, 0px));
     gap: 6px;
     padding: 4px 6px 4px 9px;
     height: 40px;
@@ -2056,8 +2067,8 @@ select:focus-visible {
   }
 
   .hud-top-right {
-    top: 10px;
-    right: 10px;
+    top: calc(10px + env(safe-area-inset-top, 0px));
+    right: calc(10px + env(safe-area-inset-right, 0px));
     gap: 4px;
     padding: 4px 6px;
     height: 40px;
@@ -2068,7 +2079,7 @@ select:focus-visible {
   }
 
   .prompt-stack {
-    top: 58px;
+    top: calc(58px + env(safe-area-inset-top, 0px));
     width: calc(100vw - 20px);
   }
 
@@ -2104,22 +2115,22 @@ select:focus-visible {
   }
 
   .hud-bottom-dock {
-    bottom: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
     max-width: calc(100vw - 20px);
   }
 
   .map-controls {
-    right: 10px;
-    bottom: 62px;
+    right: calc(10px + env(safe-area-inset-right, 0px));
+    bottom: calc(64px + env(safe-area-inset-bottom, 0px));
   }
 
   #quiz-view {
-    padding: 64px 12px 70px;
+    padding: calc(64px + env(safe-area-inset-top, 0px)) 12px calc(74px + env(safe-area-inset-bottom, 0px));
     align-items: flex-start;
   }
 
   .quiz-toast {
-    top: 54px;
+    top: calc(54px + env(safe-area-inset-top, 0px));
   }
 
   .quiz-card-header {
@@ -2145,8 +2156,18 @@ select:focus-visible {
 }
 
 @media (max-width: 520px) {
+  .hud-top-left {
+    padding: 4px 5px;
+    gap: 4px;
+  }
+
+  .hud-top-left .brand,
+  .hud-top-left .hud-divider {
+    display: none;
+  }
+
   .mode-tab {
-    padding: 5px 7px;
+    padding: 5px 8px;
     font-size: 0.76rem;
   }
 
@@ -2154,9 +2175,104 @@ select:focus-visible {
     display: none;
   }
 
+  .hud-top-right {
+    gap: 2px;
+    padding: 4px 5px;
+  }
+
+  .hud-top-right .hud-divider {
+    margin: 0 1px;
+  }
+
   .select-wrap select {
-    max-width: 84px;
+    max-width: 82px;
     padding: 0 18px 0 6px;
     font-size: 0.7rem;
+  }
+
+  .prompt-top-row {
+    padding: 8px 10px 7px;
+  }
+
+  .prompt-title {
+    font-size: 1.12rem;
+  }
+
+  .prompt-actions .ghost-btn {
+    padding: 0 9px;
+    height: 30px;
+    font-size: 0.74rem;
+  }
+
+  .map-ctrl-btn {
+    width: 38px;
+    height: 38px;
+  }
+
+  .quiz-option {
+    min-height: 48px;
+    padding: 12px 14px;
+    font-size: 0.94rem;
+  }
+
+  .quiz-shortcut-hint {
+    display: none;
+  }
+}
+
+/* Móvil en horizontal (landscape): compactar tarjeta superior para maximizar mapa */
+@media (max-height: 540px) and (orientation: landscape) {
+  .prompt-stack {
+    top: calc(8px + env(safe-area-inset-top, 0px));
+    width: min(56vw, 420px);
+  }
+
+  .prompt-top-row {
+    padding: 6px 10px;
+    gap: 8px;
+  }
+
+  .prompt-flag-box {
+    width: 50px;
+    height: 34px;
+  }
+
+  .prompt-title {
+    font-size: 1.05rem;
+  }
+
+  .prompt-telemetry {
+    padding: 4px 10px 6px;
+  }
+}
+
+/* Dispositivos táctiles: evitar estados :hover pegados tras tocar un país */
+@media (hover: none) {
+  .country-path:hover {
+    fill: var(--land-fill);
+    stroke: transparent;
+    stroke-width: 0;
+  }
+
+  .country-path.state-first:hover,
+  .country-path.state-second:hover {
+    fill: var(--country-fill, var(--state-first));
+    stroke: var(--country-stroke, var(--state-first-stroke));
+  }
+
+  .country-path.state-miss:hover {
+    fill: url(#miss-hatch);
+    stroke: var(--state-miss-stroke);
+  }
+
+  .country-path.state-reveal:hover {
+    fill: var(--state-reveal);
+    stroke: var(--paper-raised);
+  }
+
+  .micro-marker:hover .micro-ring {
+    fill: transparent;
+    stroke: var(--micro-ring-stroke);
+    stroke-width: calc(1.05 * var(--px, 1));
   }
 }
