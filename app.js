@@ -6,7 +6,6 @@
 (function () {
   'use strict';
 
-  const SVG_NS = 'http://www.w3.org/2000/svg';
   const STORAGE_KEY = 'geoatlas_stats_v1';
   const SRS_KEY = 'geoatlas_srs_v1';
   const THEME_KEY = 'geoatlas_theme_v1';
@@ -39,7 +38,6 @@
   // Paleta política de 10 tonos cartográficos asignados de forma determinista y balanceada
   // para evitar que países vecinos repitan el mismo tono al pintarse el atlas.
   const ATLAS_PALETTE_SIZE = 10;
-  const ATLAS_COLOR_CLASSES = Array.from({ length: ATLAS_PALETTE_SIZE }, (_, i) => `atlas-c${i}`);
 
   function buildAtlasColorMap() {
     const majorPairs = [
@@ -114,9 +112,8 @@
 
   const ATLAS_COLOR_BY_CODE = buildAtlasColorMap();
 
-  function getAtlasColorClass(code) {
-    const idx = ATLAS_COLOR_BY_CODE[code] ?? 0;
-    return `atlas-c${idx}`;
+  function getAtlasColorIdx(code) {
+    return ATLAS_COLOR_BY_CODE[code] ?? 0;
   }
 
   // ==================== ESTADO GLOBAL ====================
@@ -147,13 +144,12 @@
     timerId: null,
     toastTimer: null,
 
-    // Vista SVG (pan/zoom)
+    // Vista Canvas2D (pan/zoom)
     vb: { x: 0, y: 0, w: MAP_DATA.width, h: MAP_DATA.height },
-    lastPatternScale: null,
     animFrame: null,
     isDragging: false,
     dragMoved: false,
-    dragStart: { x: 0, y: 0, vbX: 0, vbY: 0 }
+    dragStart: { x: 0, y: 0, vbX: 0, vbY: 0, pxPerUnit: 1 }
   };
 
   // ==================== REFERENCIAS DOM ====================
@@ -171,6 +167,8 @@
     quizView: document.getElementById('quiz-view'),
 
     // Mapa HUD
+    mapPromptCard: document.getElementById('map-prompt-card'),
+    bottomDock: document.querySelector('.hud-bottom-dock'),
     promptFlagBox: document.getElementById('prompt-flag-box'),
     promptFlagImg: document.getElementById('prompt-flag-img'),
     promptFlagEmoji: document.getElementById('prompt-flag-emoji'),
@@ -187,23 +185,9 @@
     btnSkip: document.getElementById('btn-skip'),
     mapToast: document.getElementById('map-toast'),
 
-    // Mapa SVG
+    // Mapa Canvas2D
     mapContainer: document.getElementById('map-container'),
-    svg: document.getElementById('world-svg'),
-    landSilhouette: document.getElementById('land-silhouette'),
-    missHatchPattern: document.getElementById('miss-hatch'),
-    tileUnderlay: document.getElementById('tile-underlay'),
-    tileUnderlayLeft: document.getElementById('tile-underlay-left'),
-    tileUnderlayRight: document.getElementById('tile-underlay-right'),
-    tileOverlay: document.getElementById('tile-overlay'),
-    tileOverlayLeft: document.getElementById('tile-overlay-left'),
-    tileOverlayRight: document.getElementById('tile-overlay-right'),
-    layerDecor: document.getElementById('layer-decor'),
-    layerCountries: document.getElementById('layer-countries'),
-    layerLakes: document.getElementById('layer-lakes'),
-    layerBorders: document.getElementById('layer-borders'),
-    layerMicros: document.getElementById('layer-microstates'),
-    layerEffects: document.getElementById('layer-effects'),
+    canvas: document.getElementById('world-canvas'),
     zoomIn: document.getElementById('zoom-in'),
     zoomOut: document.getElementById('zoom-out'),
     zoomReset: document.getElementById('zoom-reset'),
@@ -259,22 +243,78 @@
     btnResetStats: document.getElementById('btn-reset-stats')
   };
 
-  // Índices rápidos de elementos SVG por código de país + grupos de tiles para culling horizontal
-  const svgPathsByCode = {};
-  const svgMicrosByCode = {};
-  const countryTileGroups = [];
-  const microTileGroups = [];
-  const tileVisibilityCache = [true, true, true];
-  const OVERSCAN = 0.25;
-  const OVERSCAN_COMMIT_RATIO = 0.21;
-  let pendingVbRaf = null;
-  let pendingPanRaf = null;
+  // ==================== MOTOR GRÁFICO CANVAS2D (Path2D + OFFSCREEN CACHE) ====================
+  const MIN_VIEW_W = 16; // Zoom profundo hasta ~62.5×
+  const TAU = Math.PI * 2;
+  const INK_BLOT_DURATION_MS = 950;
+  const PING_CYCLE_MS = 1350;
+  const CACHE_OVERSCAN = 0.175; // 1.35× total (17.5% extra en cada borde para pan 100% drawImage)
+  const DRAG_CLICK_GUARD_MS = 260;
+
+  let mapCtx = null;
+  let baseCacheCanvas = null;
+  let baseCacheCtx = null;
+  let baseCacheDirty = true;
+  let baseCacheSnap = null;
+  let cacheMarginPxX = 0;
+  let cacheMarginPxY = 0;
+
+  let canvasCssW = 1000;
+  let canvasCssH = 600;
+  let canvasRectLeft = 0;
+  let canvasRectTop = 0;
+  let canvasDpr = 1;
+  let renderRafId = null;
+  let pendingRenderOnVisible = false;
+  let hoverRafId = null;
+  let pendingHoverX = 0;
+  let pendingHoverY = 0;
+  let hasPendingHover = false;
   let pendingResizeRaf = null;
-  let dragPanX = 0;
-  let dragPanY = 0;
-  let lastZoomW = -1;
-  let lastPxUnit = -1;
-  let lastLodFar = null;
+  let lastPointerWasTouch = false;
+  let lastDragEndAt = -1000;
+  let lastOceanTapAt = 0;
+  let lastOceanTapX = 0;
+  let lastOceanTapY = 0;
+  let isCoarsePointer = false;
+
+  // Geometría precompilada (creada una sola vez al arrancar)
+  let compiledCountries = [];
+  let countriesByAreaAsc = [];
+  let compiledCountryByCode = {};
+  let compiledDecor = [];
+  let compiledLakes = [];
+  let compiledBorders = [];
+  let compiledMicros = [];
+  let compiledMicroByCode = {};
+  let compiledInkBlots = [];
+  let combinedLandPath = null;
+  let combinedDecorPath = null;
+  let combinedCountriesPath = null;
+  let combinedLakesPath = null;
+  let combinedBordersPath = null;
+
+  // Estado visual del mapa (0 mutaciones DOM)
+  let activeContinentSet = null; // null = todos activos; Set<code> = filtro activo
+  let countryVisualState = {};   // code -> 'state-first' | 'state-second' | 'state-miss' | 'state-reveal'
+  let flashingCodes = new Set(); // códigos con destello temporal al fallar
+  let flashTimers = {};          // code -> timeoutId
+  let hoveredCode = null;
+  let revealedCode = null;
+  let activePing = null;         // { x, y, startedAt } | null
+  let activeInkBlots = [];       // [{ x, y, rot, baseScale, shapeIdx, color, startedAt }]
+
+  // Caché de paleta del tema activo y patrones Canvas2D (refrescados solo al arrancar y al cambiar de tema)
+  let themePalette = null;
+  let missHatchPattern = null;
+  let paperGrainPattern = null;
+  const patternMatrix = typeof DOMMatrix !== 'undefined' ? new DOMMatrix() : null;
+  let lastPatternSvgPerPx = -1;
+
+  // Arrays reutilizables para evitar presión de GC en el bucle de renderizado
+  const visCountriesBuf = [];
+  const visDecorBuf = [];
+  const tileOffsetsBuf = [];
 
   // ==================== UTILIDADES ====================
   function shuffle(arr) {
@@ -647,284 +687,1115 @@
       metaTheme.setAttribute('content', theme === 'dark' ? '#1B1A18' : '#FBF8F1');
     }
     try { localStorage.setItem(THEME_KEY, theme); } catch (_) {}
+    if (mapCtx) {
+      refreshThemePalette();
+      invalidateBaseCache();
+      scheduleMapRender();
+    }
   }
 
-  // ==================== RENDERIZADO DEL MAPA SVG ====================
-  function buildMap() {
-    // 0. Silueta unificada en <defs> para batimetría, costa sólida, base opaca y textura
-    if (el.landSilhouette) {
-      const silFrag = document.createDocumentFragment();
-      const addSilhouette = d => {
-        const p = document.createElementNS(SVG_NS, 'path');
-        p.setAttribute('d', d);
-        p.setAttribute('class', 'silhouette-shape');
-        silFrag.appendChild(p);
-      };
-      MAP_DATA.decor.forEach(addSilhouette);
-      Object.values(MAP_DATA.paths).forEach(addSilhouette);
-      el.landSilhouette.appendChild(silFrag);
+  // ==================== MOTOR DE RENDERIZADO CANVAS2D ====================
+  // Variantes orgánicas de mancha de tinta (path asimétrico + microgotas alrededor del origen 0,0)
+  const INK_BLOT_SHAPES = [
+    {
+      core: 'M0 -5.6C2.3 -5.8 4.4 -4.1 5.3 -1.8C6.2 0.6 5.2 3.3 3.1 4.8C1.2 6.1 -1.7 5.9 -3.8 4.6C-5.7 3.4 -6.3 0.7 -5.4 -1.6C-4.5 -4 -2.4 -5.4 0 -5.6Z',
+      drops: [
+        { cx: 6.9, cy: -3.2, r: 1.15 },
+        { cx: -6.4, cy: 3.9, r: 0.95 },
+        { cx: 2.8, cy: 7.1, r: 0.72 }
+      ]
+    },
+    {
+      core: 'M0.4 -5.9C2.9 -5.2 5.4 -3.6 5.8 -1.1C6.2 1.3 4.5 3.9 2.2 5.2C-0.2 6.5 -3.1 5.6 -4.7 3.7C-6.2 1.9 -6.1 -1 -4.6 -3.1C-3.2 -5.1 -1.7 -6.4 0.4 -5.9Z',
+      drops: [
+        { cx: -6.8, cy: -2.6, r: 1.05 },
+        { cx: 6.3, cy: 4.1, r: 0.88 },
+        { cx: -1.9, cy: -7.4, r: 0.68 }
+      ]
+    },
+    {
+      core: 'M-0.5 -5.4C1.8 -6.1 4.6 -4.7 5.7 -2.3C6.6 -0.2 5.6 2.8 3.6 4.5C1.5 6.3 -1.6 6.2 -3.7 4.8C-5.9 3.3 -6.4 0.3 -5.3 -2.1C-4.3 -4.2 -2.6 -4.8 -0.5 -5.4Z',
+      drops: [
+        { cx: 7.1, cy: 1.2, r: 1.1 },
+        { cx: -4.8, cy: -5.8, r: 0.85 },
+        { cx: -5.6, cy: 5.4, r: 0.65 }
+      ]
     }
+  ];
 
-    // 1. Tierras decorativas (Groenlandia, territorios no soberanos):
-    // Ya se pintan con --land-decor y costa grabada en #layer-coastline (.coast-and-land),
-    // por lo que omitimos duplicar los 40 paths (120 en 3 tiles) en #layer-decor.
+  // Cálculo ultrarrápido de bounding-box [minX, minY, maxX, maxY] para paths M/L/Z absolutos
+  function computePathBbox(d) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    const len = d.length;
+    let i = 0;
+    let isX = true;
 
-    // 2. Polígonos de países jugables (3 copias horizontales para arrastre infinito sin cortes)
-    const TILE_OFFSETS = [-MAP_DATA.width, 0, MAP_DATA.width];
-    const countryFrag = document.createDocumentFragment();
-    TILE_OFFSETS.forEach(offsetX => {
-      const tileG = document.createElementNS(SVG_NS, 'g');
-      if (offsetX !== 0) tileG.setAttribute('transform', `translate(${offsetX}, 0)`);
-      Object.entries(MAP_DATA.paths).forEach(([code, d]) => {
-        const p = document.createElementNS(SVG_NS, 'path');
-        p.setAttribute('d', d);
-        p.setAttribute('class', 'country-path');
-        p.dataset.code = code;
-        if (!svgPathsByCode[code]) svgPathsByCode[code] = [];
-        svgPathsByCode[code].push(p);
-        tileG.appendChild(p);
-      });
-      countryTileGroups.push(tileG);
-      countryFrag.appendChild(tileG);
-    });
-    el.layerCountries.appendChild(countryFrag);
+    while (i < len) {
+      let c = d.charCodeAt(i);
+      // Saltar separadores y comandos (M, L, Z, coma, espacio)
+      while (i < len && !((c >= 48 && c <= 57) || c === 45 || c === 46)) {
+        i++;
+        if (i < len) c = d.charCodeAt(i);
+      }
+      if (i >= len) break;
 
-    // 2b. Lagos reales (con islas interiores preservadas vía fill-rule="evenodd")
-    if (el.layerLakes && Array.isArray(MAP_DATA.lakes)) {
-      const lakesFrag = document.createDocumentFragment();
-      MAP_DATA.lakes.forEach(d => {
-        const p = document.createElementNS(SVG_NS, 'path');
-        p.setAttribute('d', d);
-        p.setAttribute('class', 'lake-path');
-        lakesFrag.appendChild(p);
-      });
-      el.layerLakes.appendChild(lakesFrag);
-    }
-
-    // 2c. Fronteras terrestres interiores en estilo punto-raya sepia grabada
-    if (el.layerBorders && Array.isArray(MAP_DATA.borders)) {
-      const bordersFrag = document.createDocumentFragment();
-      MAP_DATA.borders.forEach(d => {
-        const p = document.createElementNS(SVG_NS, 'path');
-        p.setAttribute('d', d);
-        p.setAttribute('class', 'border-line');
-        bordersFrag.appendChild(p);
-      });
-      el.layerBorders.appendChild(bordersFrag);
-    }
-
-    // 3. Microestados e islas pequeñas en 3 copias horizontales (símbolo de lupa grabada)
-    const microFrag = document.createDocumentFragment();
-    TILE_OFFSETS.forEach((offsetX, tileIdx) => {
-      const tileG = document.createElementNS(SVG_NS, 'g');
-      if (offsetX !== 0) tileG.setAttribute('transform', `translate(${offsetX}, 0)`);
-      COUNTRIES.forEach(c => {
-        const pt = MAP_DATA.points[c.code];
-        if (!pt) return;
-        const hasPoly = Boolean(MAP_DATA.paths[c.code]);
-        if (hasPoly && !TINY_POLYGON_CODES.has(c.code)) return;
-
-        const g = document.createElementNS(SVG_NS, 'g');
-        g.setAttribute('class', hasPoly ? 'micro-marker has-poly' : 'micro-marker');
-        g.dataset.code = c.code;
-        g.dataset.hasPoly = hasPoly ? '1' : '0';
-
-        const hit = document.createElementNS(SVG_NS, 'circle');
-        hit.setAttribute('class', 'micro-hit');
-        hit.setAttribute('cx', pt.x);
-        hit.setAttribute('cy', pt.y);
-        g.appendChild(hit);
-
-        const sheen = document.createElementNS(SVG_NS, 'circle');
-        sheen.setAttribute('class', 'micro-sheen');
-        sheen.setAttribute('cx', pt.x);
-        sheen.setAttribute('cy', pt.y);
-        g.appendChild(sheen);
-
-        const ring = document.createElementNS(SVG_NS, 'circle');
-        ring.setAttribute('class', 'micro-ring');
-        ring.setAttribute('cx', pt.x);
-        ring.setAttribute('cy', pt.y);
-        g.appendChild(ring);
-
-        let core = null;
-        if (!hasPoly) {
-          core = document.createElementNS(SVG_NS, 'circle');
-          core.setAttribute('class', 'micro-core');
-          core.setAttribute('cx', pt.x);
-          core.setAttribute('cy', pt.y);
-          g.appendChild(core);
+      const start = i;
+      if (c === 45) i++;
+      while (i < len) {
+        c = d.charCodeAt(i);
+        if ((c >= 48 && c <= 57) || c === 46) {
+          i++;
+        } else {
+          break;
         }
+      }
+      const val = parseFloat(d.slice(start, i));
+      if (!Number.isNaN(val)) {
+        if (isX) {
+          if (val < minX) minX = val;
+          if (val > maxX) maxX = val;
+        } else {
+          if (val < minY) minY = val;
+          if (val > maxY) maxY = val;
+        }
+        isX = !isX;
+      }
+    }
 
-        g._parts = { hit, sheen, ring, core };
-        // Sincronizar hover bidireccional entre el aro y el polígono real de la misma copia
-        if (hasPoly) {
-          const p = svgPathsByCode[c.code] && svgPathsByCode[c.code][tileIdx];
-          g.addEventListener('pointerenter', () => {
-            if (!state.isDragging && p) p.classList.add('is-hovered');
-          });
-          g.addEventListener('pointerleave', () => {
-            if (p) p.classList.remove('is-hovered');
-          });
-          if (p) {
-            p.addEventListener('pointerenter', () => {
-              if (!state.isDragging) g.classList.add('is-hovered');
-            });
-            p.addEventListener('pointerleave', () => g.classList.remove('is-hovered'));
+    if (minX === Infinity) return [0, 0, 0, 0];
+    return [minX, minY, maxX, maxY];
+  }
+
+  function bboxIntersects(b, minX, minY, maxX, maxY) {
+    return b[2] >= minX && b[0] <= maxX && b[3] >= minY && b[1] <= maxY;
+  }
+
+  function compileMapGeometry() {
+    compiledCountries = [];
+    compiledCountryByCode = {};
+    Object.entries(MAP_DATA.paths).forEach(([code, d]) => {
+      const cInfo = COUNTRY_BY_CODE[code];
+      const bbox = computePathBbox(d);
+      const pt = MAP_DATA.points[code];
+      const areaProxy = Math.max(0.001, (bbox[2] - bbox[0]) * (bbox[3] - bbox[1]));
+      const item = {
+        code,
+        path: new Path2D(d),
+        bbox,
+        continent: cInfo ? cInfo.continent : '',
+        atlasIdx: getAtlasColorIdx(code),
+        isTiny: TINY_POLYGON_CODES.has(code),
+        cx: pt ? pt.x : (bbox[0] + bbox[2]) * 0.5,
+        cy: pt ? pt.y : (bbox[1] + bbox[3]) * 0.5,
+        areaProxy
+      };
+      compiledCountries.push(item);
+      compiledCountryByCode[code] = item;
+    });
+
+    // Ordenar de menor a mayor área para que en hit-testing los enclaves (LS, SM, VA, GM, SZ, BN...)
+    // siempre tengan prioridad sobre el país más grande que los rodea.
+    countriesByAreaAsc = compiledCountries.slice().sort((a, b) => a.areaProxy - b.areaProxy);
+
+    compiledDecor = (MAP_DATA.decor || []).map(d => ({
+      path: new Path2D(d),
+      bbox: computePathBbox(d)
+    }));
+
+    compiledLakes = (MAP_DATA.lakes || []).map(d => ({
+      path: new Path2D(d),
+      bbox: computePathBbox(d)
+    }));
+
+    compiledBorders = (MAP_DATA.borders || []).map(d => ({
+      path: new Path2D(d),
+      bbox: computePathBbox(d)
+    }));
+
+    compiledMicros = [];
+    compiledMicroByCode = {};
+    COUNTRIES.forEach(c => {
+      const pt = MAP_DATA.points[c.code];
+      if (!pt) return;
+      const hasPoly = Boolean(MAP_DATA.paths[c.code]);
+      if (hasPoly && !TINY_POLYGON_CODES.has(c.code)) return;
+      const m = {
+        code: c.code,
+        x: pt.x,
+        y: pt.y,
+        hasPoly,
+        continent: c.continent,
+        atlasIdx: getAtlasColorIdx(c.code)
+      };
+      compiledMicros.push(m);
+      compiledMicroByCode[c.code] = m;
+    });
+
+    compiledInkBlots = INK_BLOT_SHAPES.map(shape => ({
+      corePath: new Path2D(shape.core),
+      drops: shape.drops
+    }));
+
+    // Batching completo de Path2D para reducir draw calls en vista global/continental a lo mínimo
+    combinedLandPath = null;
+    combinedDecorPath = null;
+    combinedCountriesPath = null;
+    combinedLakesPath = null;
+    combinedBordersPath = null;
+    if (typeof Path2D !== 'undefined' && typeof Path2D.prototype.addPath === 'function') {
+      const mergedLand = new Path2D();
+      const mergedDecor = new Path2D();
+      const mergedCountries = new Path2D();
+      const mergedLakes = new Path2D();
+      const mergedBorders = new Path2D();
+
+      for (let i = 0; i < compiledDecor.length; i++) {
+        mergedDecor.addPath(compiledDecor[i].path);
+        mergedLand.addPath(compiledDecor[i].path);
+      }
+      for (let i = 0; i < compiledCountries.length; i++) {
+        mergedCountries.addPath(compiledCountries[i].path);
+        mergedLand.addPath(compiledCountries[i].path);
+      }
+      for (let i = 0; i < compiledLakes.length; i++) {
+        mergedLakes.addPath(compiledLakes[i].path);
+      }
+      for (let i = 0; i < compiledBorders.length; i++) {
+        mergedBorders.addPath(compiledBorders[i].path);
+      }
+
+      combinedLandPath = mergedLand;
+      combinedDecorPath = mergedDecor;
+      combinedCountriesPath = mergedCountries;
+      combinedLakesPath = mergedLakes;
+      combinedBordersPath = mergedBorders;
+    }
+  }
+
+  function createMissHatchPattern(ctx, bg, lineColor) {
+    const size = 14; // 2× densidad para trazo diagonal nítido (equivale a 7px CSS)
+    const off = document.createElement('canvas');
+    off.width = size;
+    off.height = size;
+    const octx = off.getContext('2d');
+    if (!octx) return null;
+
+    octx.fillStyle = bg;
+    octx.fillRect(0, 0, size, size);
+
+    octx.strokeStyle = lineColor;
+    octx.lineWidth = 2.6;
+    octx.beginPath();
+    // Diagonales a 45° continuas en mosaico 14×14
+    octx.moveTo(-2, 2);
+    octx.lineTo(2, -2);
+    octx.moveTo(0, size);
+    octx.lineTo(size, 0);
+    octx.moveTo(size - 2, size + 2);
+    octx.lineTo(size + 2, size - 2);
+    octx.stroke();
+
+    return ctx.createPattern(off, 'repeat');
+  }
+
+  function createPaperGrainPattern(ctx, isDark) {
+    const size = 96;
+    const off = document.createElement('canvas');
+    off.width = size;
+    off.height = size;
+    const octx = off.getContext('2d');
+    if (!octx) return null;
+
+    // Ruido editorial sutil y determinista (sin Math.random para consistencia visual)
+    let seed = 1337;
+    const nextRand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    const darkTone = isDark ? 'rgba(0, 0, 0, 0.065)' : 'rgba(58, 49, 38, 0.038)';
+    const lightTone = isDark ? 'rgba(239, 236, 228, 0.032)' : 'rgba(255, 252, 244, 0.048)';
+
+    for (let i = 0; i < 420; i++) {
+      const x = Math.floor(nextRand() * size);
+      const y = Math.floor(nextRand() * size);
+      const w = nextRand() > 0.72 ? 2 : 1;
+      octx.fillStyle = (i & 1) === 0 ? darkTone : lightTone;
+      octx.fillRect(x, y, w, 1);
+    }
+
+    return ctx.createPattern(off, 'repeat');
+  }
+
+  function refreshThemePalette() {
+    const cs = getComputedStyle(document.documentElement);
+    const read = (prop, fallback) => {
+      const val = cs.getPropertyValue(prop);
+      return val ? val.trim() : fallback;
+    };
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+
+    const atlasFill = [];
+    const atlasStroke = [];
+    for (let i = 0; i < ATLAS_PALETTE_SIZE; i++) {
+      atlasFill.push(read(`--atlas-${i}`, '#8AB19A'));
+      atlasStroke.push(read(`--atlas-${i}-stroke`, '#4D725C'));
+    }
+
+    themePalette = {
+      isDark,
+      coastalHaloOuter: read('--coastal-halo-outer', '#C9DCE5'),
+      coastalHalo: read('--coastal-halo', '#DCE9EF'),
+      coastalHaloOpacity: parseFloat(read('--coastal-halo-opacity', '0.84')) || 0.84,
+      landFill: read('--land-fill', '#F0E2C4'),
+      landDecor: read('--land-decor', '#E4D7BA'),
+      coastStroke: read('--coast-stroke', '#3A3126'),
+      coastShadow: isDark ? 'rgba(0, 0, 0, 0.34)' : 'rgba(34, 28, 20, 0.14)',
+      borderStroke: read('--border-stroke', 'rgba(56, 47, 36, 0.74)'),
+      lakeFill: read('--lake-fill', '#B7CAD4'),
+      lakeStroke: read('--lake-stroke', 'rgba(68, 58, 46, 0.54)'),
+      landStroke: read('--land-stroke', '#4F473C'),
+      landHover: read('--land-hover', '#E6C36B'),
+      landHoverStroke: read('--land-hover-stroke', '#262019'),
+      microRingStroke: read('--micro-ring-stroke', 'rgba(58, 49, 38, 0.78)'),
+      microRingSheen: read('--micro-ring-sheen', 'rgba(255, 250, 238, 0.62)'),
+      microHoverFill: read('--micro-hover-fill', 'rgba(230, 195, 107, 0.24)'),
+      stateFirst: read('--state-first', '#2D7A5E'),
+      stateFirstStroke: read('--state-first-stroke', '#1A4E3B'),
+      stateSecond: read('--state-second', '#C88A2B'),
+      stateSecondStroke: read('--state-second-stroke', '#865812'),
+      stateMiss: read('--state-miss', '#B84239'),
+      stateMissStroke: read('--state-miss-stroke', '#7A241E'),
+      stateReveal: read('--state-reveal', '#2B5B9E'),
+      stateFlash: read('--state-flash', '#D9655A'),
+      paperRaised: read('--paper-raised', '#FFFFFF'),
+      missHatchBg: read('--miss-hatch-bg', '#E7B7B0'),
+      missHatchLine: read('--miss-hatch-line', 'rgba(142, 39, 32, 0.56)'),
+      inkBlotNeutral: read('--ink-blot-neutral', '#2E261E'),
+      atlasFill,
+      atlasStroke
+    };
+
+    if (mapCtx) {
+      missHatchPattern = createMissHatchPattern(mapCtx, themePalette.missHatchBg, themePalette.missHatchLine);
+      paperGrainPattern = createPaperGrainPattern(mapCtx, isDark);
+      lastPatternSvgPerPx = -1;
+    }
+  }
+
+  function invalidateBaseCache() {
+    baseCacheDirty = true;
+  }
+
+  function updateCanvasRect() {
+    if (!el.canvas) return;
+    const rect = el.canvas.getBoundingClientRect();
+    canvasRectLeft = rect.left || 0;
+    canvasRectTop = rect.top || 0;
+  }
+
+  function resizeCanvas() {
+    if (!el.canvas || !el.mapContainer) return;
+    const rect = el.mapContainer.getBoundingClientRect();
+    canvasRectLeft = rect.left || 0;
+    canvasRectTop = rect.top || 0;
+    const w = Math.max(1, Math.round(rect.width || window.innerWidth || 1000));
+    const h = Math.max(1, Math.round(rect.height || window.innerHeight || 600));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const physW = Math.round(w * dpr);
+    const physH = Math.round(h * dpr);
+
+    if (w !== canvasCssW || h !== canvasCssH || dpr !== canvasDpr || el.canvas.width !== physW || el.canvas.height !== physH) {
+      canvasCssW = w;
+      canvasCssH = h;
+      canvasDpr = dpr;
+      el.canvas.width = physW;
+      el.canvas.height = physH;
+
+      if (!baseCacheCanvas) {
+        baseCacheCanvas = document.createElement('canvas');
+        baseCacheCtx = baseCacheCanvas.getContext('2d', { alpha: true });
+      }
+      const cacheW = Math.round(physW * (1 + CACHE_OVERSCAN * 2));
+      const cacheH = Math.round(physH * (1 + CACHE_OVERSCAN * 2));
+      baseCacheCanvas.width = cacheW;
+      baseCacheCanvas.height = cacheH;
+      cacheMarginPxX = Math.round((cacheW - physW) * 0.5);
+      cacheMarginPxY = Math.round((cacheH - physH) * 0.5);
+      baseCacheDirty = true;
+      baseCacheSnap = null;
+    }
+    scheduleMapRender();
+  }
+
+  function getMicroRingScreenPx(zoomFactor) {
+    return Math.max(5.2, Math.min(10.5, (isCoarsePointer ? 5.6 : 4.8) + Math.log2(Math.max(1, zoomFactor)) * 1.05));
+  }
+
+  function getViewportTransform() {
+    const rectW = canvasCssW || 1000;
+    const rectH = canvasCssH || 600;
+    const pxPerUnit = Math.min(rectW / state.vb.w, rectH / state.vb.h) || 1;
+    const offsetX = (rectW - state.vb.w * pxPerUnit) * 0.5 - state.vb.x * pxPerUnit;
+    const offsetY = (rectH - state.vb.h * pxPerUnit) * 0.5 - state.vb.y * pxPerUnit;
+    return {
+      rectW,
+      rectH,
+      pxPerUnit,
+      svgPerPx: 1 / pxPerUnit,
+      offsetX,
+      offsetY,
+      visMinX: -offsetX / pxPerUnit,
+      visMaxX: (rectW - offsetX) / pxPerUnit,
+      visMinY: -offsetY / pxPerUnit,
+      visMaxY: (rectH - offsetY) / pxPerUnit
+    };
+  }
+
+  function clientToWorldCoords(clientX, clientY) {
+    const { pxPerUnit, offsetX, offsetY } = getViewportTransform();
+    return {
+      x: (clientX - canvasRectLeft - offsetX) / pxPerUnit,
+      y: (clientY - canvasRectTop - offsetY) / pxPerUnit
+    };
+  }
+
+  function syncPatternTransforms(svgPerPx) {
+    if (!patternMatrix || Math.abs(svgPerPx - lastPatternSvgPerPx) <= 1e-6) return;
+    lastPatternSvgPerPx = svgPerPx;
+    if (missHatchPattern && missHatchPattern.setTransform) {
+      patternMatrix.a = svgPerPx * 0.5;
+      patternMatrix.d = svgPerPx * 0.5;
+      missHatchPattern.setTransform(patternMatrix);
+    }
+    if (paperGrainPattern && paperGrainPattern.setTransform) {
+      patternMatrix.a = svgPerPx;
+      patternMatrix.d = svgPerPx;
+      paperGrainPattern.setTransform(patternMatrix);
+    }
+  }
+
+  function fillTileOffsets(visMinX, visMaxX, pad) {
+    const W = MAP_DATA.width;
+    tileOffsetsBuf.length = 0;
+    if (0 >= visMinX - pad && -W <= visMaxX + pad) tileOffsetsBuf.push(-W);
+    if (W >= visMinX - pad && 0 <= visMaxX + pad) tileOffsetsBuf.push(0);
+    if (2 * W >= visMinX - pad && W <= visMaxX + pad) tileOffsetsBuf.push(W);
+    return tileOffsetsBuf;
+  }
+
+  function scheduleMapRender() {
+    if (typeof document !== 'undefined' && document.hidden) {
+      pendingRenderOnVisible = true;
+      return;
+    }
+    if (renderRafId !== null) return;
+    renderRafId = requestAnimationFrame(now => {
+      renderRafId = null;
+      if (typeof document !== 'undefined' && document.hidden) {
+        pendingRenderOnVisible = true;
+        return;
+      }
+      pendingRenderOnVisible = false;
+      renderMap(now);
+      if (activePing !== null || activeInkBlots.length > 0 || revealedCode !== null) {
+        scheduleMapRender();
+      }
+    });
+  }
+
+  function renderBaseCache(vt) {
+    if (!baseCacheCtx || !themePalette) return;
+    const ctx = baseCacheCtx;
+    const pal = themePalette;
+    const { pxPerUnit, svgPerPx, offsetX, offsetY } = vt;
+    const W = MAP_DATA.width;
+    const zoomFactor = W / state.vb.w;
+    const marginCssX = cacheMarginPxX / canvasDpr;
+    const marginCssY = cacheMarginPxY / canvasDpr;
+
+    const cVisMinX = (-marginCssX - offsetX) / pxPerUnit;
+    const cVisMaxX = (canvasCssW + marginCssX - offsetX) / pxPerUnit;
+    const cVisMinY = (-marginCssY - offsetY) / pxPerUnit;
+    const cVisMaxY = (canvasCssH + marginCssY - offsetY) / pxPerUnit;
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, baseCacheCanvas.width, baseCacheCanvas.height);
+
+    syncPatternTransforms(svgPerPx);
+
+    const scale = pxPerUnit * canvasDpr;
+    const baseTx = offsetX * canvasDpr + cacheMarginPxX;
+    const baseTy = offsetY * canvasDpr + cacheMarginPxY;
+    ctx.setTransform(scale, 0, 0, scale, baseTx, baseTy);
+
+    const pad = 12 * svgPerPx;
+    const tileOffsets = fillTileOffsets(cVisMinX, cVisMaxX, pad);
+    const ringScreenPx = getMicroRingScreenPx(zoomFactor);
+    const ringR = ringScreenPx * svgPerPx;
+    const coreR = Math.max(1.8, Math.min(3.2, ringScreenPx * 0.34)) * svgPerPx;
+
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    for (let t = 0; t < tileOffsets.length; t++) {
+      const tx = tileOffsets[t];
+      const lMinX = cVisMinX - tx - pad;
+      const lMaxX = cVisMaxX - tx + pad;
+      const lMinY = cVisMinY - pad;
+      const lMaxY = cVisMaxY + pad;
+
+      visCountriesBuf.length = 0;
+      for (let i = 0; i < compiledCountries.length; i++) {
+        const c = compiledCountries[i];
+        if (bboxIntersects(c.bbox, lMinX, lMinY, lMaxX, lMaxY)) {
+          visCountriesBuf.push(c);
+        }
+      }
+      visDecorBuf.length = 0;
+      for (let i = 0; i < compiledDecor.length; i++) {
+        const d = compiledDecor[i];
+        if (bboxIntersects(d.bbox, lMinX, lMinY, lMaxX, lMaxY)) {
+          visDecorBuf.push(d);
+        }
+      }
+
+      const useMerged = combinedLandPath !== null && visCountriesBuf.length > 80;
+
+      ctx.save();
+      if (tx !== 0) ctx.translate(tx, 0);
+
+      // ---- CAPA 1: Batimetría costera doble + sombra + contorno sólido oscuro ----
+      if (useMerged) {
+        ctx.strokeStyle = pal.coastalHaloOuter;
+        ctx.globalAlpha = 0.42;
+        ctx.lineWidth = 9 * svgPerPx;
+        ctx.stroke(combinedLandPath);
+
+        ctx.strokeStyle = pal.coastalHalo;
+        ctx.globalAlpha = pal.coastalHaloOpacity;
+        ctx.lineWidth = 4.2 * svgPerPx;
+        ctx.stroke(combinedLandPath);
+
+        ctx.strokeStyle = pal.coastShadow;
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = 2.8 * svgPerPx;
+        ctx.stroke(combinedLandPath);
+
+        ctx.strokeStyle = pal.coastStroke;
+        ctx.lineWidth = 1.85 * svgPerPx;
+        ctx.stroke(combinedLandPath);
+      } else {
+        ctx.strokeStyle = pal.coastalHaloOuter;
+        ctx.globalAlpha = 0.42;
+        ctx.lineWidth = 9 * svgPerPx;
+        for (let i = 0; i < visDecorBuf.length; i++) ctx.stroke(visDecorBuf[i].path);
+        for (let i = 0; i < visCountriesBuf.length; i++) ctx.stroke(visCountriesBuf[i].path);
+
+        ctx.strokeStyle = pal.coastalHalo;
+        ctx.globalAlpha = pal.coastalHaloOpacity;
+        ctx.lineWidth = 4.2 * svgPerPx;
+        for (let i = 0; i < visDecorBuf.length; i++) ctx.stroke(visDecorBuf[i].path);
+        for (let i = 0; i < visCountriesBuf.length; i++) ctx.stroke(visCountriesBuf[i].path);
+
+        ctx.strokeStyle = pal.coastShadow;
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = 2.8 * svgPerPx;
+        for (let i = 0; i < visDecorBuf.length; i++) ctx.stroke(visDecorBuf[i].path);
+        for (let i = 0; i < visCountriesBuf.length; i++) ctx.stroke(visCountriesBuf[i].path);
+
+        ctx.strokeStyle = pal.coastStroke;
+        ctx.lineWidth = 1.85 * svgPerPx;
+        for (let i = 0; i < visDecorBuf.length; i++) ctx.stroke(visDecorBuf[i].path);
+        for (let i = 0; i < visCountriesBuf.length; i++) ctx.stroke(visCountriesBuf[i].path);
+      }
+
+      // ---- CAPA 2: Tierras decorativas (Groenlandia y territorios no soberanos) ----
+      ctx.fillStyle = pal.landDecor;
+      ctx.strokeStyle = pal.landDecor;
+      ctx.lineWidth = 0.3 * svgPerPx;
+      if (useMerged && combinedDecorPath) {
+        ctx.fill(combinedDecorPath);
+        ctx.stroke(combinedDecorPath);
+      } else {
+        for (let i = 0; i < visDecorBuf.length; i++) {
+          const p = visDecorBuf[i].path;
+          ctx.fill(p);
+          ctx.stroke(p);
+        }
+      }
+
+      // ---- CAPA 3: Polígonos de los 197 países (batch neutro + solo países con estado en vista global) ----
+      if (useMerged && combinedCountriesPath && activeContinentSet === null) {
+        ctx.fillStyle = pal.landFill;
+        ctx.strokeStyle = pal.landFill;
+        ctx.lineWidth = 0.3 * svgPerPx;
+        ctx.fill(combinedCountriesPath);
+        ctx.stroke(combinedCountriesPath);
+
+        for (const code in countryVisualState) {
+          const vState = countryVisualState[code];
+          if (!vState || vState === 'state-reveal') continue;
+          const c = compiledCountryByCode[code];
+          if (!c || !bboxIntersects(c.bbox, lMinX, lMinY, lMaxX, lMaxY)) continue;
+          if (vState === 'state-miss') {
+            ctx.fillStyle = missHatchPattern || pal.missHatchBg;
+            ctx.strokeStyle = pal.stateMissStroke;
+            ctx.lineWidth = 0.45 * svgPerPx;
+            ctx.fill(c.path);
+            ctx.stroke(c.path);
+          } else if (vState === 'state-first' || vState === 'state-second') {
+            const fillCol = pal.atlasFill[c.atlasIdx] || pal.stateFirst;
+            ctx.fillStyle = fillCol;
+            ctx.strokeStyle = fillCol;
+            ctx.lineWidth = 0.35 * svgPerPx;
+            ctx.fill(c.path);
+            ctx.stroke(c.path);
           }
         }
-        if (!svgMicrosByCode[c.code]) svgMicrosByCode[c.code] = [];
-        svgMicrosByCode[c.code].push(g);
-        tileG.appendChild(g);
-      });
-      microTileGroups.push(tileG);
-      microFrag.appendChild(tileG);
-    });
-    el.layerMicros.appendChild(microFrag);
+        if (flashingCodes.size > 0) {
+          ctx.fillStyle = pal.stateFlash;
+          ctx.strokeStyle = pal.stateMissStroke;
+          ctx.lineWidth = 1.2 * svgPerPx;
+          flashingCodes.forEach(code => {
+            const c = compiledCountryByCode[code];
+            if (!c || !bboxIntersects(c.bbox, lMinX, lMinY, lMaxX, lMaxY)) return;
+            ctx.fill(c.path);
+            ctx.stroke(c.path);
+          });
+        }
+      } else {
+        for (let i = 0; i < visCountriesBuf.length; i++) {
+          const c = visCountriesBuf[i];
+          const code = c.code;
+          const dimmed = activeContinentSet !== null && !activeContinentSet.has(code);
+          const vState = countryVisualState[code] || null;
+          const isFlashing = flashingCodes.has(code);
 
-    applyViewBox();
-    setupMapInteractions();
-  }
+          if (dimmed) {
+            ctx.globalAlpha = 0.34;
+            ctx.fillStyle = pal.landFill;
+            ctx.strokeStyle = pal.landFill;
+            ctx.lineWidth = 0.3 * svgPerPx;
+            ctx.fill(c.path);
+            ctx.stroke(c.path);
+            ctx.globalAlpha = 1;
+            continue;
+          }
 
-  function getMapMetrics() {
-    const rect = el.mapContainer.getBoundingClientRect();
-    const rectW = rect.width || window.innerWidth || 1000;
-    const rectH = rect.height || window.innerHeight || 600;
-    // preserveAspectRatio="xMidYMid meet" usa la escala mínima entre X e Y
-    const pxPerUnit = Math.min(rectW / state.vb.w, rectH / state.vb.h) || 1;
-    return { rect, rectW, rectH, pxPerUnit };
-  }
+          if (isFlashing) {
+            ctx.fillStyle = pal.stateFlash;
+            ctx.strokeStyle = pal.stateMissStroke;
+            ctx.lineWidth = 1.2 * svgPerPx;
+            ctx.fill(c.path);
+            ctx.stroke(c.path);
+          } else if (vState === 'state-miss') {
+            ctx.fillStyle = missHatchPattern || pal.missHatchBg;
+            ctx.strokeStyle = pal.stateMissStroke;
+            ctx.lineWidth = 0.45 * svgPerPx;
+            ctx.fill(c.path);
+            ctx.stroke(c.path);
+          } else if (vState === 'state-first' || vState === 'state-second') {
+            const fillCol = pal.atlasFill[c.atlasIdx] || pal.stateFirst;
+            ctx.fillStyle = fillCol;
+            ctx.strokeStyle = fillCol;
+            ctx.lineWidth = 0.35 * svgPerPx;
+            ctx.fill(c.path);
+            ctx.stroke(c.path);
+          } else {
+            ctx.fillStyle = pal.landFill;
+            ctx.strokeStyle = pal.landFill;
+            ctx.lineWidth = 0.3 * svgPerPx;
+            ctx.fill(c.path);
+            ctx.stroke(c.path);
+          }
+        }
+      }
 
-  function scheduleViewBox() {
-    if (pendingVbRaf !== null) return;
-    pendingVbRaf = requestAnimationFrame(() => {
-      pendingVbRaf = null;
-      applyViewBox();
-    });
-  }
+      // ---- CAPA 3b: Grano de papel editorial sutil sobre las masas de tierra ----
+      if (paperGrainPattern) {
+        ctx.fillStyle = paperGrainPattern;
+        if (useMerged) {
+          ctx.fill(combinedLandPath);
+        } else {
+          for (let i = 0; i < visDecorBuf.length; i++) ctx.fill(visDecorBuf[i].path);
+          for (let i = 0; i < visCountriesBuf.length; i++) {
+            const c = visCountriesBuf[i];
+            if (countryVisualState[c.code] !== 'state-miss') {
+              ctx.fill(c.path);
+            }
+          }
+        }
+      }
 
-  function scheduleDragTransform() {
-    if (pendingPanRaf !== null) return;
-    pendingPanRaf = requestAnimationFrame(() => {
-      pendingPanRaf = null;
-      el.svg.style.transform = `translate3d(${dragPanX.toFixed(1)}px, ${dragPanY.toFixed(1)}px, 0)`;
-    });
-  }
+      // ---- CAPA 4: Todos los 398 lagos reales (batch en vista global, culling por bbox en zoom) ----
+      ctx.fillStyle = pal.lakeFill;
+      ctx.strokeStyle = pal.lakeStroke;
+      ctx.lineWidth = 0.5 * svgPerPx;
+      if (useMerged && combinedLakesPath) {
+        ctx.fill(combinedLakesPath, 'evenodd');
+        ctx.stroke(combinedLakesPath);
+      } else {
+        for (let i = 0; i < compiledLakes.length; i++) {
+          const lk = compiledLakes[i];
+          if (!bboxIntersects(lk.bbox, lMinX, lMinY, lMaxX, lMaxY)) continue;
+          ctx.fill(lk.path, 'evenodd');
+          ctx.stroke(lk.path);
+        }
+      }
 
-  function commitDragPan(nextClientX, nextClientY) {
-    if (pendingPanRaf !== null) {
-      cancelAnimationFrame(pendingPanRaf);
-      pendingPanRaf = null;
+      // ---- CAPA 5: Todas las 390 fronteras terrestres punto-raya (1 draw call en vista global) ----
+      ctx.strokeStyle = pal.borderStroke;
+      ctx.lineWidth = 0.88 * svgPerPx;
+      ctx.setLineDash([4.5 * svgPerPx, 2.0 * svgPerPx, 1.1 * svgPerPx, 2.0 * svgPerPx]);
+      if (useMerged && combinedBordersPath) {
+        ctx.stroke(combinedBordersPath);
+      } else {
+        for (let i = 0; i < compiledBorders.length; i++) {
+          const br = compiledBorders[i];
+          if (!bboxIntersects(br.bbox, lMinX, lMinY, lMaxX, lMaxY)) continue;
+          ctx.stroke(br.path);
+        }
+      }
+      ctx.setLineDash([]);
+
+      // ---- CAPA 6: Los 39 aros continuos estilo lupa grabada (estado base, 100% visibles en iOS/Android/PC) ----
+      const microMargin = ringR + 4 * svgPerPx;
+      for (let i = 0; i < compiledMicros.length; i++) {
+        const m = compiledMicros[i];
+        if (m.x < lMinX - microMargin || m.x > lMaxX + microMargin || m.y < lMinY - microMargin || m.y > lMaxY + microMargin) {
+          continue;
+        }
+        const dimmed = activeContinentSet !== null && !activeContinentSet.has(m.code);
+        const vState = countryVisualState[m.code] || null;
+        const isFlashing = flashingCodes.has(m.code);
+
+        ctx.globalAlpha = dimmed ? 0.14 : 1;
+
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, ringR, 0, TAU);
+        ctx.strokeStyle = pal.microRingSheen;
+        ctx.lineWidth = 2.3 * svgPerPx;
+        ctx.stroke();
+
+        let ringFill = null;
+        let ringFillAlpha = 0;
+        let ringStroke = pal.microRingStroke;
+        let ringStrokeW = 1.05 * svgPerPx;
+        let ringAlpha = dimmed ? 0.14 : (m.hasPoly ? 0.92 : 1);
+
+        if (isFlashing) {
+          ringFill = pal.stateFlash;
+          ringFillAlpha = 0.36;
+          ringStroke = pal.stateMissStroke;
+          ringStrokeW = 1.5 * svgPerPx;
+          ringAlpha = 1;
+        } else if (vState === 'state-miss') {
+          ringFill = pal.stateMiss;
+          ringFillAlpha = 0.22;
+          ringStroke = pal.stateMissStroke;
+          ringStrokeW = 1.25 * svgPerPx;
+          ringAlpha = 1;
+        } else if (vState === 'state-first' || vState === 'state-second') {
+          ringFill = pal.atlasFill[m.atlasIdx] || pal.stateFirst;
+          ringFillAlpha = 0.28;
+          ringStroke = pal.atlasStroke[m.atlasIdx] || pal.stateFirstStroke;
+          ringStrokeW = 1.3 * svgPerPx;
+          ringAlpha = 1;
+        }
+
+        if (ringFill && !dimmed) {
+          ctx.beginPath();
+          ctx.arc(m.x, m.y, ringR, 0, TAU);
+          ctx.fillStyle = ringFill;
+          ctx.globalAlpha = ringFillAlpha;
+          ctx.fill();
+        }
+
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, ringR, 0, TAU);
+        ctx.globalAlpha = ringAlpha;
+        ctx.strokeStyle = ringStroke;
+        ctx.lineWidth = ringStrokeW;
+        ctx.stroke();
+
+        if (!m.hasPoly) {
+          ctx.beginPath();
+          ctx.arc(m.x, m.y, coreR, 0, TAU);
+          ctx.fillStyle = isFlashing ? pal.stateFlash
+            : vState === 'state-miss' ? pal.stateMiss
+              : (vState === 'state-first' || vState === 'state-second') ? (pal.atlasFill[m.atlasIdx] || pal.stateFirst)
+                : pal.landFill;
+          ctx.strokeStyle = isFlashing || vState === 'state-miss' ? pal.stateMissStroke : pal.landStroke;
+          ctx.lineWidth = 0.85 * svgPerPx;
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        ctx.globalAlpha = 1;
+      }
+
+      ctx.restore();
     }
-    if (dragPanX === 0 && dragPanY === 0) return;
 
-    const pxPerUnit = state.dragStart.pxPerUnit || getMapMetrics().pxPerUnit;
-    state.vb = clampViewBox({
-      x: state.vb.x - dragPanX / pxPerUnit,
-      y: state.vb.y - dragPanY / pxPerUnit,
+    baseCacheSnap = {
+      x: state.vb.x,
+      y: state.vb.y,
       w: state.vb.w,
-      h: state.vb.h
-    });
-
-    dragPanX = 0;
-    dragPanY = 0;
-    el.svg.style.transform = 'translate3d(0, 0, 0)';
-
-    if (nextClientX !== undefined && nextClientY !== undefined) {
-      state.dragStart.x = nextClientX;
-      state.dragStart.y = nextClientY;
-      state.dragStart.vbX = state.vb.x;
-      state.dragStart.vbY = state.vb.y;
-    }
-
-    applyViewBox();
+      h: state.vb.h,
+      pxPerUnit,
+      cssW: canvasCssW,
+      cssH: canvasCssH,
+      dpr: canvasDpr
+    };
+    baseCacheDirty = false;
   }
 
-  function updateTileCulling(vx, vw) {
+  function renderMap(now) {
+    if (!mapCtx || !themePalette || !baseCacheCanvas) return;
+    const ctx = mapCtx;
+    const pal = themePalette;
+    const vt = getViewportTransform();
+    const { pxPerUnit, svgPerPx, offsetX, offsetY, visMinX, visMaxX, visMinY, visMaxY } = vt;
     const W = MAP_DATA.width;
-    const offsets = [-W, 0, W];
-    const underlayEls = [el.tileUnderlayLeft, el.tileUnderlay, el.tileUnderlayRight];
-    const overlayEls = [el.tileOverlayLeft, el.tileOverlay, el.tileOverlayRight];
 
-    for (let i = 0; i < 3; i++) {
-      const tx = offsets[i];
-      const visible = (tx + W > vx - 12) && (tx < vx + vw + 12);
-      if (visible !== tileVisibilityCache[i]) {
-        tileVisibilityCache[i] = visible;
-        const disp = visible ? '' : 'none';
-        if (underlayEls[i]) underlayEls[i].style.display = disp;
-        if (overlayEls[i]) overlayEls[i].style.display = disp;
-        if (countryTileGroups[i]) countryTileGroups[i].style.display = disp;
-        if (microTileGroups[i]) microTileGroups[i].style.display = disp;
+    // 1. Comprobar hit de caché en baseCacheCanvas (pan 100% drawImage sin re-rasterizar geometría)
+    let drawOffX = -cacheMarginPxX;
+    let drawOffY = -cacheMarginPxY;
+    let cacheHit = false;
+
+    if (
+      !baseCacheDirty &&
+      baseCacheSnap !== null &&
+      Math.abs(state.vb.w - baseCacheSnap.w) < 1e-4 &&
+      baseCacheSnap.cssW === canvasCssW &&
+      baseCacheSnap.cssH === canvasCssH &&
+      baseCacheSnap.dpr === canvasDpr
+    ) {
+      let dxWorld = state.vb.x - baseCacheSnap.x;
+      if (dxWorld > W * 0.5) dxWorld -= W;
+      if (dxWorld < -W * 0.5) dxWorld += W;
+      const dyWorld = state.vb.y - baseCacheSnap.y;
+      const shiftPhysX = dxWorld * baseCacheSnap.pxPerUnit * canvasDpr;
+      const shiftPhysY = dyWorld * baseCacheSnap.pxPerUnit * canvasDpr;
+
+      if (Math.abs(shiftPhysX) <= cacheMarginPxX && Math.abs(shiftPhysY) <= cacheMarginPxY) {
+        drawOffX = -cacheMarginPxX - shiftPhysX;
+        drawOffY = -cacheMarginPxY - shiftPhysY;
+        cacheHit = true;
       }
+    }
+
+    if (!cacheHit) {
+      renderBaseCache(vt);
+      drawOffX = -cacheMarginPxX;
+      drawOffY = -cacheMarginPxY;
+    }
+
+    // 2. Copiar la capa base cacheada con 1 solo drawImage
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, el.canvas.width, el.canvas.height);
+    ctx.drawImage(baseCacheCanvas, drawOffX, drawOffY);
+
+    // 3. Capa dinámica ligera encima (< 0.3ms): hover, país revelado pulsante, ping radar y manchas de tinta
+    const hasHover = !state.isDragging && hoveredCode !== null && (activeContinentSet === null || activeContinentSet.has(hoveredCode));
+    const hasDynamic = hasHover || revealedCode !== null || activePing !== null || activeInkBlots.length > 0;
+    if (!hasDynamic) return;
+
+    const scale = pxPerUnit * canvasDpr;
+    ctx.setTransform(scale, 0, 0, scale, offsetX * canvasDpr, offsetY * canvasDpr);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    const pad = 12 * svgPerPx;
+    const tileOffsets = fillTileOffsets(visMinX, visMaxX, pad);
+    const ringR = getMicroRingScreenPx(W / state.vb.w) * svgPerPx;
+    const pulseAlpha = revealedCode !== null ? (0.86 + 0.14 * Math.sin(now * 0.0066)) : 1;
+
+    for (let t = 0; t < tileOffsets.length; t++) {
+      const tx = tileOffsets[t];
+      ctx.save();
+      if (tx !== 0) ctx.translate(tx, 0);
+
+      // Hover del ratón (polígono + aro sincronizado)
+      if (hasHover) {
+        const hc = compiledCountryByCode[hoveredCode];
+        const vState = countryVisualState[hoveredCode] || null;
+        if (hc && !flashingCodes.has(hoveredCode) && vState !== 'state-reveal') {
+          if (!vState) {
+            ctx.fillStyle = pal.landHover;
+            ctx.fill(hc.path);
+          }
+          ctx.strokeStyle = pal.landHoverStroke;
+          ctx.lineWidth = 1.25 * svgPerPx;
+          ctx.stroke(hc.path);
+        }
+        const hm = compiledMicroByCode[hoveredCode];
+        if (hm && !flashingCodes.has(hoveredCode) && vState !== 'state-reveal') {
+          ctx.beginPath();
+          ctx.arc(hm.x, hm.y, ringR, 0, TAU);
+          if (!vState) {
+            ctx.fillStyle = pal.microHoverFill;
+            ctx.fill();
+          }
+          ctx.strokeStyle = pal.landHoverStroke;
+          ctx.lineWidth = 1.45 * svgPerPx;
+          ctx.stroke();
+        }
+      }
+
+      // País revelado pulsante (polígono + aro)
+      if (revealedCode !== null) {
+        const rc = compiledCountryByCode[revealedCode];
+        if (rc) {
+          ctx.globalAlpha = pulseAlpha;
+          ctx.fillStyle = pal.stateReveal;
+          ctx.fill(rc.path);
+          ctx.strokeStyle = pal.paperRaised;
+          ctx.lineWidth = 1.8 * svgPerPx;
+          ctx.stroke(rc.path);
+          ctx.globalAlpha = 1;
+        }
+        const rm = compiledMicroByCode[revealedCode];
+        if (rm) {
+          ctx.beginPath();
+          ctx.arc(rm.x, rm.y, ringR, 0, TAU);
+          ctx.fillStyle = pal.stateReveal;
+          ctx.globalAlpha = 0.26 * pulseAlpha;
+          ctx.fill();
+          ctx.globalAlpha = pulseAlpha;
+          ctx.strokeStyle = pal.stateReveal;
+          ctx.lineWidth = 1.65 * svgPerPx;
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+      }
+
+      // Anillo radar de país revelado (ping-ring)
+      if (activePing) {
+        const p = ((now - activePing.startedAt) % PING_CYCLE_MS) / PING_CYCLE_MS;
+        const ease = 1 - Math.pow(1 - p, 2);
+        const pingR = (4 + 24 * ease) * svgPerPx;
+        ctx.beginPath();
+        ctx.arc(activePing.x, activePing.y, pingR, 0, TAU);
+        ctx.strokeStyle = pal.stateReveal;
+        ctx.globalAlpha = 0.95 * (1 - ease);
+        ctx.lineWidth = (2.2 - 1.9 * ease) * svgPerPx;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+
+      ctx.restore();
+    }
+
+    // Manchas orgánicas de tinta del cálamo
+    if (activeInkBlots.length > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = pal.isDark ? 'source-over' : 'multiply';
+      for (let i = activeInkBlots.length - 1; i >= 0; i--) {
+        const b = activeInkBlots[i];
+        const age = now - b.startedAt;
+        if (age >= INK_BLOT_DURATION_MS) {
+          activeInkBlots.splice(i, 1);
+          continue;
+        }
+        const t = age / INK_BLOT_DURATION_MS;
+        let animScale;
+        let animAlpha;
+        if (t < 0.18) {
+          const u = t / 0.18;
+          const ease = 1 - Math.pow(1 - u, 3);
+          animScale = 0.18 + (1.04 - 0.18) * ease;
+          animAlpha = 0.92 + (0.78 - 0.92) * ease;
+        } else if (t < 0.48) {
+          const u = (t - 0.18) / 0.30;
+          animScale = 1.04 + (1.14 - 1.04) * u;
+          animAlpha = 0.78 + (0.44 - 0.78) * u;
+        } else {
+          const u = (t - 0.48) / 0.52;
+          animScale = 1.14 + (1.26 - 1.14) * u;
+          animAlpha = 0.44 * (1 - u);
+        }
+
+        const shape = compiledInkBlots[b.shapeIdx];
+        const totalScale = b.baseScale * animScale;
+
+        for (let tIdx = 0; tIdx < tileOffsets.length; tIdx++) {
+          const bx = b.x + tileOffsets[tIdx];
+          if (bx < visMinX - pad * 2 || bx > visMaxX + pad * 2) continue;
+
+          ctx.save();
+          ctx.translate(bx, b.y);
+          ctx.rotate(b.rot);
+          ctx.scale(totalScale, totalScale);
+          ctx.fillStyle = b.color;
+          ctx.globalAlpha = animAlpha;
+          ctx.fill(shape.corePath);
+
+          ctx.globalAlpha = animAlpha * 0.82;
+          for (let d = 0; d < shape.drops.length; d++) {
+            const drop = shape.drops[d];
+            ctx.beginPath();
+            ctx.arc(drop.cx, drop.cy, drop.r, 0, TAU);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+      }
+      ctx.restore();
     }
   }
 
-  function applyViewBox(forceScaleUpdate = false) {
-    const { x, y, w, h } = state.vb;
-    const ovX = x - w * OVERSCAN;
-    const ovY = y - h * OVERSCAN;
-    const ovW = w * (1 + OVERSCAN * 2);
-    const ovH = h * (1 + OVERSCAN * 2);
-    el.svg.setAttribute('viewBox', `${ovX.toFixed(2)} ${ovY.toFixed(2)} ${ovW.toFixed(2)} ${ovH.toFixed(2)}`);
+  // ==================== HIT-TESTING INTELIGENTE (< 0.2ms, SIN SECUESTRO + WRAP ±W) ====================
+  const TOUCH_ASSIST_ANGLES = [
+    [1, 0], [0.7071, 0.7071], [0, 1], [-0.7071, 0.7071],
+    [-1, 0], [-0.7071, -0.7071], [0, -1], [0.7071, -0.7071]
+  ];
 
-    // Culling horizontal sobre el área con overscan: oculta tiles fuera de pantalla
-    updateTileCulling(ovX, ovW);
+  function findNearestMicroCode(wx, wy, maxPx, pxPerUnit) {
+    const W = MAP_DATA.width;
+    const maxWorldSq = Math.pow(maxPx / pxPerUnit, 2);
+    let bestCode = null;
+    let bestDistSq = maxWorldSq;
 
-    const { pxPerUnit } = getMapMetrics();
-    const svgPerPx = 1 / pxPerUnit;
-    const pxChanged = forceScaleUpdate || lastPxUnit <= 0 || Math.abs(svgPerPx - lastPxUnit) / lastPxUnit >= 0.015;
-    const zoomChanged = forceScaleUpdate || lastZoomW <= 0 || Math.abs(w - lastZoomW) / lastZoomW >= 0.02;
-
-    // En pan puro (sin cambio de zoom ni de ventana): 0 escrituras de estilos/CSS vars
-    if (!pxChanged && !zoomChanged) {
-      return;
+    for (let i = 0; i < compiledMicros.length; i++) {
+      const m = compiledMicros[i];
+      if (activeContinentSet !== null && !activeContinentSet.has(m.code)) continue;
+      let dx = Math.abs(wx - m.x);
+      if (dx > W * 0.5) dx = W - dx;
+      const dy = wy - m.y;
+      const dSq = dx * dx + dy * dy;
+      if (dSq <= bestDistSq) {
+        bestDistSq = dSq;
+        bestCode = m.code;
+      }
     }
+    return bestCode;
+  }
 
-    if (pxChanged) {
-      lastPxUnit = svgPerPx;
-      // 1 CSS var en #world-svg sustituye vector-effect: non-scaling-stroke en 1,400+ paths (permite caché GPU)
-      el.svg.style.setProperty('--px', svgPerPx.toFixed(4));
-      if (el.layerBorders) {
-        const d1 = (4.5 * svgPerPx).toFixed(2);
-        const d2 = (2.0 * svgPerPx).toFixed(2);
-        const d3 = (1.1 * svgPerPx).toFixed(2);
-        el.layerBorders.style.strokeDasharray = `${d1} ${d2} ${d3} ${d2}`;
+  function pointInCountryWithWrap(c, wx, wy, W) {
+    const b = c.bbox;
+    if (wy < b[1] || wy > b[3]) return false;
+    if (wx >= b[0] && wx <= b[2] && mapCtx.isPointInPath(c.path, wx, wy)) return true;
+    const wxLeft = wx - W;
+    if (wxLeft >= b[0] && wxLeft <= b[2] && mapCtx.isPointInPath(c.path, wxLeft, wy)) return true;
+    const wxRight = wx + W;
+    if (wxRight >= b[0] && wxRight <= b[2] && mapCtx.isPointInPath(c.path, wxRight, wy)) return true;
+    return false;
+  }
+
+  function bboxContainsWrappedX(b, wx, margin, W) {
+    return (
+      (wx >= b[0] - margin && wx <= b[2] + margin) ||
+      (wx - W >= b[0] - margin && wx - W <= b[2] + margin) ||
+      (wx + W >= b[0] - margin && wx + W <= b[2] + margin)
+    );
+  }
+
+  function pickCountryAtClient(clientX, clientY, isTouch = false) {
+    if (!mapCtx || !el.canvas) return null;
+    const { x: wxRaw, y: wy } = clientToWorldCoords(clientX, clientY);
+    const W = MAP_DATA.width;
+    const wx = wrapWorldX(wxRaw);
+    const { pxPerUnit } = getViewportTransform();
+
+    // Paso 1: 39 aros de microestados SOLO dentro de su radio visual + margen mínimo
+    // (evita secuestrar territorio de Italia, Francia, Suiza, Senegal, Malasia o Sudáfrica)
+    const tightMicroPx = getMicroRingScreenPx(W / state.vb.w) + (isTouch ? 4 : 2);
+    const directMicro = findNearestMicroCode(wx, wy, tightMicroPx, pxPerUnit);
+    if (directMicro) return directMicro;
+
+    // Paso 2: Polígonos exactos filtrados por bbox con wrap ±W (enclaves/países pequeños primero)
+    mapCtx.setTransform(1, 0, 0, 1, 0, 0);
+    for (let i = 0; i < countriesByAreaAsc.length; i++) {
+      const c = countriesByAreaAsc[i];
+      if (activeContinentSet !== null && !activeContinentSet.has(c.code)) continue;
+      if (pointInCountryWithWrap(c, wx, wy, W)) {
+        return c.code;
       }
     }
 
-    if (!zoomChanged) {
-      return;
-    }
-    lastZoomW = w;
+    // Paso 3 (Solo si el toque cayó en agua): radio ampliado para microestados oceánicos (Caribe/Oceanía)
+    const oceanMicroPx = isTouch ? 24 : 14;
+    const oceanMicro = findNearestMicroCode(wx, wy, oceanMicroPx, pxPerUnit);
+    if (oceanMicro) return oceanMicro;
 
-    if (el.missHatchPattern) {
-      const patScale = (w / MAP_DATA.width).toFixed(4);
-      if (patScale !== state.lastPatternScale) {
-        state.lastPatternScale = patScale;
-        el.missHatchPattern.setAttribute('patternTransform', `scale(${patScale}) rotate(45)`);
+    // Paso 3b (Asistencia táctil costera en móvil con wrap ±W en antimeridiano)
+    if (isTouch) {
+      const assistMargin = 16 / pxPerUnit;
+      const candidates = [];
+      for (let i = 0; i < countriesByAreaAsc.length; i++) {
+        const c = countriesByAreaAsc[i];
+        if (activeContinentSet !== null && !activeContinentSet.has(c.code)) continue;
+        const b = c.bbox;
+        if (wy >= b[1] - assistMargin && wy <= b[3] + assistMargin && bboxContainsWrappedX(b, wx, assistMargin, W)) {
+          candidates.push(c);
+        }
+      }
+
+      if (candidates.length > 0) {
+        const radii = [8 / pxPerUnit, 15 / pxPerUnit];
+        for (let rIdx = 0; rIdx < radii.length; rIdx++) {
+          const r = radii[rIdx];
+          for (let a = 0; a < TOUCH_ASSIST_ANGLES.length; a++) {
+            const sx = wrapWorldX(wx + TOUCH_ASSIST_ANGLES[a][0] * r);
+            const sy = wy + TOUCH_ASSIST_ANGLES[a][1] * r;
+            for (let i = 0; i < candidates.length; i++) {
+              if (pointInCountryWithWrap(candidates[i], sx, sy, W)) {
+                return candidates[i].code;
+              }
+            }
+          }
+        }
+
+        // Fallback por centroide toroidal para islas sub-píxel
+        let nearestCode = null;
+        let nearestDistSq = assistMargin * assistMargin;
+        for (let i = 0; i < candidates.length; i++) {
+          const c = candidates[i];
+          let dx = Math.abs(wx - c.cx);
+          if (dx > W * 0.5) dx = W - dx;
+          const dy = wy - c.cy;
+          const dSq = dx * dx + dy * dy;
+          if (dSq <= nearestDistSq) {
+            nearestDistSq = dSq;
+            nearestCode = c.code;
+          }
+        }
+        if (nearestCode) return nearestCode;
       }
     }
 
-    const zoomFactor = MAP_DATA.width / w;
-    const isFar = zoomFactor < 1.7;
-    if (isFar !== lastLodFar) {
-      lastLodFar = isFar;
-      el.svg.classList.toggle('lod-far', isFar);
+    return null;
+  }
+
+  function initPointerMediaCache() {
+    if (!window.matchMedia) return;
+    const mql = window.matchMedia('(pointer: coarse)');
+    isCoarsePointer = Boolean(mql.matches);
+    const onChange = ev => {
+      isCoarsePointer = Boolean(ev.matches);
+      invalidateBaseCache();
+      scheduleMapRender();
+    };
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', onChange);
+    } else if (typeof mql.addListener === 'function') {
+      mql.addListener(onChange);
     }
+  }
 
-    // 1 escritura de CSS Custom Properties en vez de 180 mutaciones DOM
-    const isTouch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-    const touchBoost = isTouch ? 1.35 : 1;
-    const hitR = Math.max(1.2, Math.min(7.8, (5.5 * touchBoost) / Math.pow(zoomFactor, 0.70)));
-    const hitRPoly = Math.max(1.05, hitR * 0.85);
-    const ringR = Math.max(1.18, Math.min(3.5, 3.45 / Math.pow(zoomFactor, 0.56)));
-    const coreR = Math.max(0.45, Math.min(1.1, 1.05 / Math.pow(zoomFactor, 0.50)));
-
-    el.svg.style.setProperty('--micro-hit-r', hitR.toFixed(2));
-    el.svg.style.setProperty('--micro-hit-poly-r', hitRPoly.toFixed(2));
-    el.svg.style.setProperty('--micro-ring-r', ringR.toFixed(2));
-    el.svg.style.setProperty('--micro-core-r', coreR.toFixed(2));
+  function buildMap() {
+    if (!el.canvas) return;
+    mapCtx = el.canvas.getContext('2d', { alpha: true });
+    initPointerMediaCache();
+    compileMapGeometry();
+    refreshThemePalette();
+    resizeCanvas();
+    setupMapInteractions();
   }
 
   function wrapWorldX(x) {
@@ -933,12 +1804,11 @@
   }
 
   function clampViewBox(vb) {
-    const minW = 95;
+    const minW = MIN_VIEW_W;
     const maxW = MAP_DATA.width;
     const aspect = MAP_DATA.height / MAP_DATA.width;
     const w = Math.max(minW, Math.min(maxW, vb.w));
     const h = w * aspect;
-    // Envolver el centro horizontal en [0, W) garantiza que el overscan 150% siempre cae dentro de [-W, 2W]
     const cx = wrapWorldX(vb.x + w * 0.5);
     const x = cx - w * 0.5;
     const y = Math.max(-30, Math.min(MAP_DATA.height - h + 30, vb.y));
@@ -946,7 +1816,6 @@
   }
 
   function animateViewBox(targetVb, durationMs = 420) {
-    if (dragPanX !== 0 || dragPanY !== 0) commitDragPan();
     if (state.animFrame) cancelAnimationFrame(state.animFrame);
     const startVb = { ...state.vb };
     const endVb = clampViewBox(targetVb);
@@ -968,7 +1837,7 @@
       state.vb.y = startVb.y + (endVb.y - startVb.y) * ease;
       state.vb.w = curW;
       state.vb.h = curH;
-      applyViewBox();
+      scheduleMapRender();
       if (t < 1) {
         state.animFrame = requestAnimationFrame(step);
       } else {
@@ -978,9 +1847,24 @@
     state.animFrame = requestAnimationFrame(step);
   }
 
+  function getMobileSafeOffsetYWorld(targetW, targetH) {
+    if (canvasCssW > 680) return 0;
+    const promptBottom = el.mapPromptCard
+      ? Math.max(0, el.mapPromptCard.getBoundingClientRect().bottom - canvasRectTop)
+      : 0;
+    const dockTop = el.bottomDock
+      ? Math.min(canvasCssH, el.bottomDock.getBoundingClientRect().top - canvasRectTop)
+      : canvasCssH;
+    if (dockTop <= promptBottom + 40) return 0;
+    const safeCenterY = (promptBottom + dockTop) * 0.5;
+    const shiftPx = safeCenterY - canvasCssH * 0.5;
+    if (Math.abs(shiftPx) < 4) return 0;
+    const pxPerUnitTarget = Math.min(canvasCssW / targetW, canvasCssH / targetH) || 1;
+    return shiftPx / pxPerUnitTarget;
+  }
+
   function fitContinentView(continent, instant = false) {
     const view = MAP_DATA.views[continent] || MAP_DATA.views['Todos'];
-    // Ajustar relación de aspecto para que no se deforme
     const aspect = MAP_DATA.height / MAP_DATA.width;
     let w = view.w;
     let h = view.h;
@@ -991,10 +1875,11 @@
     }
     const cx = view.x + view.w / 2;
     const cy = view.y + view.h / 2;
-    const target = { x: cx - w / 2, y: cy - h / 2, w, h };
+    const hudOffsetY = getMobileSafeOffsetYWorld(w, h);
+    const target = { x: cx - w / 2, y: cy - h / 2 - hudOffsetY, w, h };
     if (instant) {
       state.vb = clampViewBox(target);
-      applyViewBox();
+      scheduleMapRender();
     } else {
       animateViewBox(target, 450);
     }
@@ -1003,10 +1888,10 @@
   function focusCountryOnMap(code) {
     const pt = MAP_DATA.points[code];
     if (!pt) return;
-    const targetW = Math.min(state.vb.w, 340);
+    const desiredW = TINY_POLYGON_CODES.has(code) ? 180 : 340;
+    const targetW = Math.min(state.vb.w, desiredW);
     const aspect = MAP_DATA.height / MAP_DATA.width;
     const targetH = targetW * aspect;
-    // Elegir la copia horizontal más cercana a la vista actual
     const W = MAP_DATA.width;
     const curCenterX = state.vb.x + state.vb.w / 2;
     const candidates = [pt.x - W, pt.x, pt.x + W];
@@ -1019,16 +1904,16 @@
         bestX = cx;
       }
     });
+    const hudOffsetY = getMobileSafeOffsetYWorld(targetW, targetH);
     animateViewBox({
       x: bestX - targetW / 2,
-      y: pt.y - targetH / 2,
+      y: pt.y - targetH / 2 - hudOffsetY,
       w: targetW,
       h: targetH
     }, 500);
   }
 
   function zoomByFactor(factor, clientX, clientY) {
-    if (dragPanX !== 0 || dragPanY !== 0) commitDragPan();
     if (state.animFrame) {
       cancelAnimationFrame(state.animFrame);
       state.animFrame = null;
@@ -1036,14 +1921,14 @@
 
     const oldW = state.vb.w;
     const aspect = MAP_DATA.height / MAP_DATA.width;
-    const clampedW = Math.max(95, Math.min(MAP_DATA.width, oldW * factor));
+    const clampedW = Math.max(MIN_VIEW_W, Math.min(MAP_DATA.width, oldW * factor));
     const clampedH = clampedW * aspect;
     const ratio = clampedW / oldW;
 
     let newX;
     let newY;
     if (clientX !== undefined && clientY !== undefined) {
-      const anchor = clientToSvgCoords(clientX, clientY);
+      const anchor = clientToWorldCoords(clientX, clientY);
       newX = anchor.x - (anchor.x - state.vb.x) * ratio;
       newY = anchor.y - (anchor.y - state.vb.y) * ratio;
     } else {
@@ -1059,18 +1944,25 @@
       w: clampedW,
       h: clampedH
     });
-    scheduleViewBox();
+    scheduleMapRender();
+  }
+
+  function setHoveredCountry(nextCode) {
+    if (nextCode === hoveredCode) return;
+    hoveredCode = nextCode;
+    el.mapContainer.classList.toggle('is-aiming', Boolean(nextCode));
+    scheduleMapRender();
   }
 
   function setupMapInteractions() {
-    // Rueda de ratón para zoom hacia el cursor (coalescido en rAF)
+    // Rueda de ratón para zoom profundo hacia el cursor
     el.mapContainer.addEventListener('wheel', e => {
       e.preventDefault();
       const factor = e.deltaY < 0 ? 0.82 : 1.22;
       zoomByFactor(factor, e.clientX, e.clientY);
     }, { passive: false });
 
-    // Soporte multitáctil: 1 dedo = pan 100% GPU con translate3d; 2 dedos = pinch-to-zoom fluido
+    // Multitáctil directo a 60–120fps: 1 dedo = pan directo en Canvas2D; 2 dedos = pinch-to-zoom anclado
     const activePointers = new Map();
     let pinchState = null;
 
@@ -1086,17 +1978,13 @@
     }
 
     function beginSingleDrag(clientX, clientY) {
-      const { rectW, rectH, pxPerUnit } = getMapMetrics();
+      const { pxPerUnit } = getViewportTransform();
       state.isDragging = true;
-      dragPanX = 0;
-      dragPanY = 0;
       state.dragStart = {
         x: clientX,
         y: clientY,
         vbX: state.vb.x,
         vbY: state.vb.y,
-        rectW,
-        rectH,
         pxPerUnit
       };
     }
@@ -1114,6 +2002,11 @@
         state.animFrame = null;
       }
 
+      lastPointerWasTouch = e.pointerType !== 'mouse';
+      if (lastPointerWasTouch) {
+        setHoveredCountry(null);
+      }
+
       activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
       if (activePointers.size === 1) {
@@ -1121,11 +2014,7 @@
         pinchState = null;
         beginSingleDrag(e.clientX, e.clientY);
       } else if (activePointers.size === 2) {
-        // Transición limpia de pan de 1 dedo a pinch-to-zoom de 2 dedos
-        if (state.isDragging) {
-          commitDragPan();
-          state.isDragging = false;
-        }
+        state.isDragging = false;
         state.dragMoved = true;
         el.mapContainer.classList.add('dragging');
         const m = getPinchMetrics();
@@ -1138,66 +2027,91 @@
     });
 
     window.addEventListener('pointermove', e => {
-      if (!activePointers.has(e.pointerId)) return;
-      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activePointers.has(e.pointerId)) {
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-      // Pinch-to-zoom con 2 dedos (anclado al punto medio exacto entre los dedos)
-      if (activePointers.size === 2 && pinchState) {
-        const m = getPinchMetrics();
-        const factor = pinchState.lastDist / m.dist;
-        const panDx = m.midX - pinchState.lastMidX;
-        const panDy = m.midY - pinchState.lastMidY;
+        // Pinch-to-zoom con 2 dedos (anclado al punto medio exacto entre los dedos)
+        if (activePointers.size === 2 && pinchState) {
+          const m = getPinchMetrics();
+          const factor = pinchState.lastDist / m.dist;
+          const panDx = m.midX - pinchState.lastMidX;
+          const panDy = m.midY - pinchState.lastMidY;
 
-        if (Math.abs(panDx) > 0.2 || Math.abs(panDy) > 0.2) {
-          const { pxPerUnit } = getMapMetrics();
-          state.vb = clampViewBox({
-            x: state.vb.x - panDx / pxPerUnit,
-            y: state.vb.y - panDy / pxPerUnit,
-            w: state.vb.w,
-            h: state.vb.h
+          if (Math.abs(panDx) > 0.2 || Math.abs(panDy) > 0.2) {
+            const { pxPerUnit } = getViewportTransform();
+            state.vb = clampViewBox({
+              x: state.vb.x - panDx / pxPerUnit,
+              y: state.vb.y - panDy / pxPerUnit,
+              w: state.vb.w,
+              h: state.vb.h
+            });
+          }
+          if (Math.abs(factor - 1) > 0.002) {
+            zoomByFactor(factor, m.midX, m.midY);
+          } else {
+            scheduleMapRender();
+          }
+
+          pinchState.lastDist = m.dist;
+          pinchState.lastMidX = m.midX;
+          pinchState.lastMidY = m.midY;
+          return;
+        }
+
+        if (!state.isDragging || activePointers.size !== 1) return;
+        const dxPx = e.clientX - state.dragStart.x;
+        const dyPx = e.clientY - state.dragStart.y;
+        if (!state.dragMoved) {
+          if (Math.abs(dxPx) <= 4 && Math.abs(dyPx) <= 4) return;
+          state.dragMoved = true;
+          el.mapContainer.classList.add('dragging');
+          setHoveredCountry(null);
+        }
+
+        const pxPerUnit = state.dragStart.pxPerUnit;
+        state.vb = clampViewBox({
+          x: state.dragStart.vbX - dxPx / pxPerUnit,
+          y: state.dragStart.vbY - dyPx / pxPerUnit,
+          w: state.vb.w,
+          h: state.vb.h
+        });
+        scheduleMapRender();
+        return;
+      }
+
+      // Hover fluido solo con ratón (coalescido en rAF, cero asignaciones por evento)
+      if (e.pointerType === 'mouse' && !state.isDragging && e.target === el.canvas) {
+        pendingHoverX = e.clientX;
+        pendingHoverY = e.clientY;
+        hasPendingHover = true;
+        if (hoverRafId === null) {
+          hoverRafId = requestAnimationFrame(() => {
+            hoverRafId = null;
+            if (!hasPendingHover || state.isDragging) return;
+            hasPendingHover = false;
+            const picked = pickCountryAtClient(pendingHoverX, pendingHoverY, false);
+            setHoveredCountry(picked);
           });
         }
-        if (Math.abs(factor - 1) > 0.002) {
-          zoomByFactor(factor, m.midX, m.midY);
-        } else {
-          scheduleViewBox();
-        }
-
-        pinchState.lastDist = m.dist;
-        pinchState.lastMidX = m.midX;
-        pinchState.lastMidY = m.midY;
-        return;
+      } else if (e.pointerType === 'mouse' && hoveredCode !== null && e.target !== el.canvas) {
+        setHoveredCountry(null);
       }
-
-      if (!state.isDragging || activePointers.size !== 1) return;
-      const dxPx = e.clientX - state.dragStart.x;
-      const dyPx = e.clientY - state.dragStart.y;
-      if (!state.dragMoved) {
-        if (Math.abs(dxPx) <= 4 && Math.abs(dyPx) <= 4) return;
-        state.dragMoved = true;
-        el.mapContainer.classList.add('dragging');
-      }
-
-      const pxPerUnit = state.dragStart.pxPerUnit;
-      const minY = -30;
-      const maxY = MAP_DATA.height - state.vb.h + 30;
-      const desiredY = state.dragStart.vbY - dyPx / pxPerUnit;
-      const clampedY = Math.max(minY, Math.min(maxY, desiredY));
-
-      dragPanX = dxPx;
-      dragPanY = (state.dragStart.vbY - clampedY) * pxPerUnit;
-
-      // Si nos acercamos al borde del overscan (21% del viewport), hacer commit instantáneo y seguir en GPU
-      if (
-        Math.abs(dragPanX) >= state.dragStart.rectW * OVERSCAN_COMMIT_RATIO ||
-        Math.abs(dragPanY) >= state.dragStart.rectH * OVERSCAN_COMMIT_RATIO
-      ) {
-        commitDragPan(e.clientX, e.clientY);
-        return;
-      }
-
-      scheduleDragTransform();
     });
+
+    el.canvas.addEventListener('pointerleave', () => {
+      hasPendingHover = false;
+      setHoveredCountry(null);
+    });
+
+    const resetPointerInteractions = () => {
+      activePointers.clear();
+      pinchState = null;
+      state.isDragging = false;
+      state.dragMoved = false;
+      hasPendingHover = false;
+      el.mapContainer.classList.remove('dragging');
+      setHoveredCountry(null);
+    };
 
     const finishDrag = e => {
       if (e && activePointers.has(e.pointerId)) {
@@ -1217,34 +2131,63 @@
 
       if (activePointers.size > 0) return;
 
+      const wasDragged = state.dragMoved;
       pinchState = null;
-      if (state.isDragging) {
-        state.isDragging = false;
-        commitDragPan();
-      }
+      state.isDragging = false;
+      state.dragMoved = false;
       el.mapContainer.classList.remove('dragging');
-      // Restablecer dragMoved tras el ciclo de clic
-      setTimeout(() => { state.dragMoved = false; }, 40);
+      if (wasDragged) {
+        lastDragEndAt = performance.now();
+      }
     };
 
     window.addEventListener('pointerup', finishDrag);
     window.addEventListener('pointercancel', finishDrag);
+    window.addEventListener('blur', resetPointerInteractions);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        resetPointerInteractions();
+      } else if (pendingRenderOnVisible || activePing !== null || activeInkBlots.length > 0 || revealedCode !== null) {
+        pendingRenderOnVisible = false;
+        scheduleMapRender();
+      }
+    });
 
-    // Recalcular grosor de trazo (--px) al redimensionar la ventana
-    window.addEventListener('resize', () => {
+    // Mantener el canvas nítido y su rect cacheado al cambiar tamaño / orientación / scroll
+    const scheduleResize = () => {
       if (pendingResizeRaf !== null) return;
       pendingResizeRaf = requestAnimationFrame(() => {
         pendingResizeRaf = null;
-        applyViewBox(true);
+        resizeCanvas();
       });
-    });
+    };
+    window.addEventListener('resize', scheduleResize, { passive: true });
+    window.addEventListener('orientationchange', scheduleResize, { passive: true });
+    window.addEventListener('scroll', updateCanvasRect, { passive: true });
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(scheduleResize);
+      ro.observe(el.mapContainer);
+    }
 
-    // Clic en país o microestado (delegación en el SVG)
-    el.svg.addEventListener('click', e => {
-      if (state.dragMoved) return;
-      const target = e.target.closest('[data-code]');
-      if (!target) return;
-      const clickedCode = target.dataset.code;
+    // Clic / toque en país o microestado + doble toque en mar abierto para acercar con una mano
+    el.canvas.addEventListener('click', e => {
+      const now = performance.now();
+      if (state.dragMoved || (now - lastDragEndAt) < DRAG_CLICK_GUARD_MS) return;
+      const isTouch = lastPointerWasTouch || (e.pointerType !== undefined && e.pointerType !== 'mouse');
+      const clickedCode = pickCountryAtClient(e.clientX, e.clientY, isTouch);
+      if (!clickedCode) {
+        // Doble toque rápido sobre mar abierto (< 280ms, < 24px) acerca 0.52× hacia el punto tocado
+        if (now - lastOceanTapAt < 280 && Math.hypot(e.clientX - lastOceanTapX, e.clientY - lastOceanTapY) < 24) {
+          lastOceanTapAt = 0;
+          zoomByFactor(0.52, e.clientX, e.clientY);
+        } else {
+          lastOceanTapAt = now;
+          lastOceanTapX = e.clientX;
+          lastOceanTapY = e.clientY;
+        }
+        return;
+      }
+      lastOceanTapAt = 0;
       handleMapCountryClick(clickedCode, e);
     });
 
@@ -1309,6 +2252,7 @@
     } else {
       el.quizView.classList.add('hidden');
       el.mapView.classList.remove('hidden');
+      resizeCanvas();
       fitContinentView(customCodes ? 'Todos' : state.continent);
       renderCurrentMapPrompt();
     }
@@ -1323,156 +2267,94 @@
   }
 
   function resetMapStyles() {
-    const activeSet = state.continent === 'Todos'
+    activeContinentSet = state.continent === 'Todos'
       ? null
       : new Set(COUNTRIES.filter(c => c.continent === state.continent).map(c => c.code));
 
-    COUNTRIES.forEach(c => {
-      const dim = activeSet && !activeSet.has(c.code);
-      const paths = svgPathsByCode[c.code] || [];
-      const micros = svgMicrosByCode[c.code] || [];
-      paths.forEach(p => {
-        p.setAttribute('class', dim ? 'country-path dimmed' : 'country-path');
-      });
-      micros.forEach(m => {
-        const base = m.dataset.hasPoly === '1' ? 'micro-marker has-poly' : 'micro-marker';
-        m.setAttribute('class', dim ? `${base} dimmed` : base);
-      });
-    });
+    countryVisualState = {};
+    revealedCode = null;
+    Object.values(flashTimers).forEach(id => clearTimeout(id));
+    flashTimers = {};
+    flashingCodes.clear();
+    setHoveredCountry(null);
+    invalidateBaseCache();
+    scheduleMapRender();
   }
 
   function setCountryVisualState(code, stateClass) {
-    const paths = svgPathsByCode[code] || [];
-    const micros = svgMicrosByCode[code] || [];
-    const isGuessed = stateClass === 'state-first' || stateClass === 'state-second';
-    const atlasClass = isGuessed ? getAtlasColorClass(code) : null;
-
-    paths.forEach(p => {
-      p.classList.remove('state-first', 'state-second', 'state-miss', 'state-reveal', 'state-flash', ...ATLAS_COLOR_CLASSES);
-      if (stateClass) p.classList.add(stateClass);
-      if (atlasClass) p.classList.add(atlasClass);
-    });
-    micros.forEach(m => {
-      m.classList.remove('state-first', 'state-second', 'state-miss', 'state-reveal', 'state-flash', ...ATLAS_COLOR_CLASSES);
-      if (stateClass) m.classList.add(stateClass);
-      if (atlasClass) m.classList.add(atlasClass);
-    });
+    if (stateClass) {
+      countryVisualState[code] = stateClass;
+      if (stateClass === 'state-reveal') {
+        revealedCode = code;
+      } else if (revealedCode === code) {
+        revealedCode = null;
+      }
+    } else {
+      delete countryVisualState[code];
+      if (revealedCode === code) revealedCode = null;
+    }
+    invalidateBaseCache();
+    scheduleMapRender();
   }
 
   function flashWrongCountry(code) {
-    const paths = svgPathsByCode[code] || [];
-    const micros = svgMicrosByCode[code] || [];
-    paths.forEach(p => p.classList.add('state-flash'));
-    micros.forEach(m => m.classList.add('state-flash'));
-    setTimeout(() => {
-      paths.forEach(p => p.classList.remove('state-flash'));
-      micros.forEach(m => m.classList.remove('state-flash'));
+    flashingCodes.add(code);
+    if (flashTimers[code]) clearTimeout(flashTimers[code]);
+    flashTimers[code] = setTimeout(() => {
+      flashingCodes.delete(code);
+      delete flashTimers[code];
+      invalidateBaseCache();
+      scheduleMapRender();
     }, 520);
+    invalidateBaseCache();
+    scheduleMapRender();
   }
 
   function showPingEffect(code) {
     clearPingEffects();
     const pt = MAP_DATA.points[code];
     if (!pt) return;
-    const W = MAP_DATA.width;
-    [-W, 0, W].forEach(offsetX => {
-      const ring = document.createElementNS(SVG_NS, 'circle');
-      ring.setAttribute('cx', pt.x + offsetX);
-      ring.setAttribute('cy', pt.y);
-      ring.setAttribute('r', '5');
-      ring.setAttribute('class', 'ping-ring');
-      el.layerEffects.appendChild(ring);
-    });
+    activePing = { x: pt.x, y: pt.y, startedAt: performance.now() };
+    scheduleMapRender();
   }
 
   function clearPingEffects() {
-    el.layerEffects.querySelectorAll('.ping-ring').forEach(node => node.remove());
+    if (activePing !== null) {
+      activePing = null;
+      scheduleMapRender();
+    }
   }
 
-  // Variantes orgánicas de mancha de tinta (path asimétrico + microgotas alrededor del origen 0,0)
-  const INK_BLOT_SHAPES = [
-    {
-      core: 'M0 -5.6C2.3 -5.8 4.4 -4.1 5.3 -1.8C6.2 0.6 5.2 3.3 3.1 4.8C1.2 6.1 -1.7 5.9 -3.8 4.6C-5.7 3.4 -6.3 0.7 -5.4 -1.6C-4.5 -4 -2.4 -5.4 0 -5.6Z',
-      drops: [
-        { cx: 6.9, cy: -3.2, r: 1.15 },
-        { cx: -6.4, cy: 3.9, r: 0.95 },
-        { cx: 2.8, cy: 7.1, r: 0.72 }
-      ]
-    },
-    {
-      core: 'M0.4 -5.9C2.9 -5.2 5.4 -3.6 5.8 -1.1C6.2 1.3 4.5 3.9 2.2 5.2C-0.2 6.5 -3.1 5.6 -4.7 3.7C-6.2 1.9 -6.1 -1 -4.6 -3.1C-3.2 -5.1 -1.7 -6.4 0.4 -5.9Z',
-      drops: [
-        { cx: -6.8, cy: -2.6, r: 1.05 },
-        { cx: 6.3, cy: 4.1, r: 0.88 },
-        { cx: -1.9, cy: -7.4, r: 0.68 }
-      ]
-    },
-    {
-      core: 'M-0.5 -5.4C1.8 -6.1 4.6 -4.7 5.7 -2.3C6.6 -0.2 5.6 2.8 3.6 4.5C1.5 6.3 -1.6 6.2 -3.7 4.8C-5.9 3.3 -6.4 0.3 -5.3 -2.1C-4.3 -4.2 -2.6 -4.8 -0.5 -5.4Z',
-      drops: [
-        { cx: 7.1, cy: 1.2, r: 1.1 },
-        { cx: -4.8, cy: -5.8, r: 0.85 },
-        { cx: -5.6, cy: 5.4, r: 0.65 }
-      ]
+  function spawnInkBlot(clickEvent, tone, atlasIdx = null) {
+    if (!clickEvent || !themePalette) return;
+    const { x, y } = clientToWorldCoords(clickEvent.clientX, clickEvent.clientY);
+    const wx = wrapWorldX(x);
+    const { svgPerPx } = getViewportTransform();
+    const baseScale = svgPerPx * 1.15 * (0.92 + Math.random() * 0.22);
+    const rot = Math.random() * TAU;
+    const shapeIdx = Math.floor(Math.random() * compiledInkBlots.length);
+
+    let color = themePalette.inkBlotNeutral;
+    if (tone === 'atlas' && atlasIdx !== null && themePalette.atlasStroke[atlasIdx]) {
+      color = themePalette.atlasStroke[atlasIdx];
+    } else if (tone === 'first') {
+      color = themePalette.stateFirst;
+    } else if (tone === 'second') {
+      color = themePalette.stateSecond;
+    } else if (tone === 'miss') {
+      color = themePalette.stateMiss;
     }
-  ];
 
-  function clientToSvgCoords(clientX, clientY) {
-    const ctm = el.svg.getScreenCTM();
-    if (ctm) {
-      const pt = el.svg.createSVGPoint();
-      pt.x = clientX;
-      pt.y = clientY;
-      const svgPt = pt.matrixTransform(ctm.inverse());
-      return { x: svgPt.x, y: svgPt.y };
-    }
-    const rect = el.mapContainer.getBoundingClientRect();
-    return {
-      x: state.vb.x + ((clientX - rect.left) / (rect.width || 1)) * state.vb.w,
-      y: state.vb.y + ((clientY - rect.top) / (rect.height || 1)) * state.vb.h
-    };
-  }
-
-  function spawnInkBlot(clickEvent, tone, atlasClass = null) {
-    if (!clickEvent || !el.layerEffects) return;
-    const { x, y } = clientToSvgCoords(clickEvent.clientX, clickEvent.clientY);
-    const scale = (state.vb.w / MAP_DATA.width) * (0.92 + Math.random() * 0.22);
-    const rot = (Math.random() * 360).toFixed(1);
-    const shape = INK_BLOT_SHAPES[Math.floor(Math.random() * INK_BLOT_SHAPES.length)];
-
-    const g = document.createElementNS(SVG_NS, 'g');
-    g.setAttribute('class', atlasClass ? `ink-blot ink-${tone} ${atlasClass}` : `ink-blot ink-${tone}`);
-    g.setAttribute('aria-hidden', 'true');
-    g.setAttribute('transform', `translate(${x.toFixed(2)} ${y.toFixed(2)}) rotate(${rot}) scale(${scale.toFixed(4)})`);
-
-    const inner = document.createElementNS(SVG_NS, 'g');
-    inner.setAttribute('class', 'ink-blot-inner');
-
-    const core = document.createElementNS(SVG_NS, 'path');
-    core.setAttribute('class', 'ink-blot-core');
-    core.setAttribute('d', shape.core);
-    inner.appendChild(core);
-
-    shape.drops.forEach(d => {
-      const c = document.createElementNS(SVG_NS, 'circle');
-      c.setAttribute('class', 'ink-blot-drop');
-      c.setAttribute('cx', d.cx);
-      c.setAttribute('cy', d.cy);
-      c.setAttribute('r', d.r);
-      inner.appendChild(c);
+    activeInkBlots.push({
+      x: wx,
+      y,
+      rot,
+      baseScale,
+      shapeIdx,
+      color,
+      startedAt: performance.now()
     });
-
-    g.appendChild(inner);
-    el.layerEffects.appendChild(g);
-
-    let removed = false;
-    const cleanup = () => {
-      if (removed) return;
-      removed = true;
-      g.remove();
-    };
-    inner.addEventListener('animationend', cleanup, { once: true });
-    setTimeout(cleanup, 1100);
+    scheduleMapRender();
   }
 
   // ==================== LÓGICA DE MODOS EN MAPA ====================
@@ -1547,7 +2429,7 @@
       const isFirstTry = state.tries === 0;
       const isRequeue = state.seenCodes.has(target.code);
       const resultType = isFirstTry ? 'first' : 'second';
-      spawnInkBlot(clickEvent, 'atlas', getAtlasColorClass(target.code));
+      spawnInkBlot(clickEvent, 'atlas', getAtlasColorIdx(target.code));
       setCountryVisualState(target.code, isFirstTry ? 'state-first' : 'state-second');
 
       const msg = isRequeue

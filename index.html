@@ -209,41 +209,9 @@
           <div id="map-toast" class="map-toast hidden" role="status" aria-live="polite"></div>
         </div>
 
-        <!-- CONTENEDOR DEL MAPA SVG INTERACTIVO -->
+        <!-- CONTENEDOR DEL MAPA CANVAS INTERACTIVO -->
         <div class="map-container" id="map-container">
-          <svg id="world-svg" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Mapamundi interactivo">
-            <defs>
-              <g id="land-silhouette"></g>
-              <pattern id="miss-hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-                <rect width="7" height="7" class="miss-hatch-bg" />
-                <line x1="0" y1="0" x2="0" y2="7" class="miss-hatch-line" />
-              </pattern>
-            </defs>
-            <g id="map-viewport">
-              <g id="tile-underlay" aria-hidden="true">
-                <g id="layer-bathymetry">
-                  <use href="#land-silhouette" class="bathymetry-inner" />
-                </g>
-                <g id="layer-coastline">
-                  <use href="#land-silhouette" class="coast-and-land" />
-                </g>
-                <g id="layer-decor"></g>
-              </g>
-              <use id="tile-underlay-left" href="#tile-underlay" x="-1000" aria-hidden="true" />
-              <use id="tile-underlay-right" href="#tile-underlay" x="1000" aria-hidden="true" />
-              <g id="layer-land">
-                <g id="layer-countries"></g>
-              </g>
-              <g id="tile-overlay" aria-hidden="true">
-                <g id="layer-lakes"></g>
-                <g id="layer-borders"></g>
-              </g>
-              <use id="tile-overlay-left" href="#tile-overlay" x="-1000" aria-hidden="true" />
-              <use id="tile-overlay-right" href="#tile-overlay" x="1000" aria-hidden="true" />
-              <g id="layer-microstates"></g>
-              <g id="layer-effects"></g>
-            </g>
-          </svg>
+          <canvas id="world-canvas" role="img" aria-label="Mapamundi interactivo"></canvas>
 
           <!-- CONTROLES DE ZOOM / PAN (SEGMENTADO VERTICAL) -->
           <div class="map-controls hud-island" aria-label="Controles de zoom">
